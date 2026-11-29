@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight, FolderGit2, BookOpen, ShieldCheck, Lock, Shield } from 'lucide-react';
+import { OsceLogo } from '@/components/common/BrandIcons';
 
 interface Step1Props {
   onNext: () => void;
@@ -9,24 +10,10 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
   return (
     <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
-      <div className="w-full flex items-center justify-between">
+      <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center text-[#598cf2]">
-            {/* Hexagonal / bracket icon matching OSCE logo */}
-            <svg
-              className="w-5 h-5 text-[#598cf2]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M16 3h5v5" />
-              <path d="M8 21H3v-5" />
-              <path d="M21 3l-7 7" />
-              <path d="M3 21l7-7" />
-            </svg>
+          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+            <OsceLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
@@ -36,7 +23,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs text-[#878fa1]">
+        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs font-medium text-[#878fa1]">
           <Lock className="w-3.5 h-3.5 text-[#878fa1]" />
           <span>Local-first by design</span>
         </div>
@@ -60,7 +47,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
               Understand deeply. Contribute accountably.
             </p>
 
-            <p className="text-base text-[#a0a8b9] leading-relaxed max-w-xl mb-8">
+            <p className="text-base sm:text-lg text-[#a0a8b9] leading-relaxed max-w-xl mb-8">
               Explore a project’s code, policies, and culture in one place.<br />
               Build real understanding. Keep every contribution your own.
             </p>
@@ -68,14 +55,14 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
             <div className="mb-4">
               <button
                 onClick={onNext}
-                className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-sm transition-all shadow-md active:scale-95"
+                className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-sm transition-all shadow-md active:scale-95 cursor-pointer"
               >
                 <span>Get started</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#878fa1]">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-[#878fa1]">
               <Shield className="w-4 h-4 text-[#878fa1]" />
               <span>No OSCE account required. Connect services on your terms.</span>
             </div>
@@ -96,12 +83,12 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
               <div className="space-y-6">
                 {/* Item 1 */}
                 <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
+                  <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
                     <FolderGit2 className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Explore the project</h3>
-                    <p className="text-xs text-[#878fa1] mt-0.5 leading-relaxed">
+                    <h3 className="text-base font-semibold text-white">Explore the project</h3>
+                    <p className="text-sm text-[#878fa1] mt-0.5 leading-relaxed">
                       Navigate code and uncover relationships.
                     </p>
                   </div>
@@ -109,12 +96,12 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
 
                 {/* Item 2 */}
                 <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
+                  <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
                     <BookOpen className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Learn with a partner</h3>
-                    <p className="text-xs text-[#878fa1] mt-0.5 leading-relaxed">
+                    <h3 className="text-base font-semibold text-white">Learn with a partner</h3>
+                    <p className="text-sm text-[#878fa1] mt-0.5 leading-relaxed">
                       Ask questions. Develop your own judgment.
                     </p>
                   </div>
@@ -122,12 +109,12 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
 
                 {/* Item 3 */}
                 <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
+                  <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] shrink-0 mt-0.5">
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Stay the author</h3>
-                    <p className="text-xs text-[#878fa1] mt-0.5 leading-relaxed">
+                    <h3 className="text-base font-semibold text-white">Stay the author</h3>
+                    <p className="text-sm text-[#878fa1] mt-0.5 leading-relaxed">
                       Your words, your decisions, your contribution.
                     </p>
                   </div>
@@ -139,8 +126,8 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
       </div>
 
       {/* Bottom Step Indicator Footer */}
-      <div className="w-full pt-6 border-t border-[#222938]">
-        <div className="flex items-center gap-12 sm:gap-16">
+      <div className="w-full pt-6">
+        <div className="flex items-center gap-10 sm:gap-14 border-t border-[#222938] pt-6">
           {/* Step 1 */}
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#598cf2] text-white flex items-center justify-center text-xs font-bold shadow-sm">
@@ -154,7 +141,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
               2
             </div>
-            <span className="text-sm text-[#878fa1]">Git account</span>
+            <span className="text-sm font-medium text-[#878fa1]">Git account</span>
           </div>
 
           {/* Step 3 */}
@@ -162,7 +149,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
               3
             </div>
-            <span className="text-sm text-[#878fa1]">AI provider</span>
+            <span className="text-sm font-medium text-[#878fa1]">AI provider</span>
           </div>
 
           {/* Step 4 */}
@@ -170,7 +157,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
               4
             </div>
-            <span className="text-sm text-[#878fa1]">Workspace</span>
+            <span className="text-sm font-medium text-[#878fa1]">Workspace</span>
           </div>
         </div>
       </div>

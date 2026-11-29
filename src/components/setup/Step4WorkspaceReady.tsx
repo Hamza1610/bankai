@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, ArrowDown, Folder, ChevronRight, Activity, Clock, Settings, Sparkles } from 'lucide-react';
+import { OsceLogo } from '@/components/common/BrandIcons';
 
 interface Step4Props {
   onComplete: () => void;
@@ -10,17 +11,22 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
   return (
     <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
-      <div className="w-full flex items-center justify-between pb-6 border-b border-[#222938]">
+      <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
-          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1]">
-            Contribution Environment
-          </span>
+          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+            <OsceLogo className="w-5 h-5 text-[#598cf2]" />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
+            <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-2">
+              Setup · Step 4 of 4
+            </span>
+          </div>
         </div>
 
         <button
           onClick={onComplete}
-          className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs text-[#878fa1] hover:text-white hover:border-[#3a445d] transition-colors"
+          className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs font-medium text-[#878fa1] hover:text-white hover:border-[#3a445d] transition-colors cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5" />
           <span>Settings</span>
@@ -28,12 +34,12 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
       </div>
 
       {/* Main Content */}
-      <div className="w-full my-auto py-8">
+      <div className="w-full my-auto py-4">
         <div className="mb-8">
-          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight mb-2">
+          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-white tracking-tight mb-2">
             Where do you want to contribute?
           </h1>
-          <p className="text-base text-[#a0a8b9] max-w-2xl">
+          <p className="text-base sm:text-lg text-[#a0a8b9] max-w-2xl">
             Open a repository to build its contribution profile, index the code, and start working with policy-aware guidance.
           </p>
         </div>
@@ -43,21 +49,21 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
           <div className="lg:col-span-7 space-y-8">
             {/* OPEN PROJECT */}
             <div>
-              <p className="text-xs font-bold tracking-widest text-[#878fa1] uppercase mb-3">
+              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3">
                 OPEN PROJECT
               </p>
               <div className="space-y-3">
                 <button
                   onClick={onComplete}
-                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left"
+                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
                       <ArrowDown className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Clone repository from URL</h3>
-                      <p className="text-xs text-[#878fa1]">Clone Bitcoin Core, Lightning, or any remote repo</p>
+                      <h3 className="text-base font-semibold text-white">Clone repository from URL</h3>
+                      <p className="text-xs text-[#878fa1] mt-0.5">Clone Bitcoin Core, Lightning, or any remote repo</p>
                     </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
@@ -65,15 +71,15 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
 
                 <button
                   onClick={onComplete}
-                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left"
+                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
                       <Folder className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Open local folder</h3>
-                      <p className="text-xs text-[#878fa1]">Select an existing repository directory on this computer</p>
+                      <h3 className="text-base font-semibold text-white">Open local folder</h3>
+                      <p className="text-xs text-[#878fa1] mt-0.5">Select an existing repository directory on this computer</p>
                     </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
@@ -83,7 +89,7 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
 
             {/* RECENT */}
             <div>
-              <p className="text-xs font-bold tracking-widest text-[#878fa1] uppercase mb-3 flex items-center gap-2">
+              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3 flex items-center gap-2">
                 <Clock className="w-3.5 h-3.5" />
                 <span>RECENT</span>
               </p>
@@ -93,14 +99,16 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
                   className="p-3.5 rounded-xl bg-[#1f2430]/70 border border-[#2b3245] hover:border-[#3a445d] cursor-pointer flex items-center justify-between group transition-all"
                 >
                   <div>
-                    <p className="text-sm font-semibold text-white group-hover:text-[#598cf2] transition-colors">
+                    <p className="text-base font-semibold text-white group-hover:text-[#598cf2] transition-colors">
                       bitcoin/bitcoin
                     </p>
                     <p className="text-xs text-[#878fa1] font-mono mt-0.5">
                       ~/src/bitcoin · last opened 2h ago
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#252b3a] text-[#598cf2] border border-[#2b3245]">
+                    Active
+                  </span>
                 </div>
 
                 <div
@@ -108,79 +116,48 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
                   className="p-3.5 rounded-xl bg-[#1f2430]/70 border border-[#2b3245] hover:border-[#3a445d] cursor-pointer flex items-center justify-between group transition-all"
                 >
                   <div>
-                    <p className="text-sm font-semibold text-white group-hover:text-[#598cf2] transition-colors">
-                      org/lightning
+                    <p className="text-base font-semibold text-white group-hover:text-[#598cf2] transition-colors">
+                      lightningdevkit/rust-lightning
                     </p>
                     <p className="text-xs text-[#878fa1] font-mono mt-0.5">
-                      ~/src/lightning · yesterday
+                      ~/src/rust-lightning · last opened yesterday
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
-                </div>
-
-                <div
-                  onClick={onComplete}
-                  className="p-3.5 rounded-xl bg-[#1f2430]/70 border border-[#2b3245] hover:border-[#3a445d] cursor-pointer flex items-center justify-between group transition-all"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white group-hover:text-[#598cf2] transition-colors">
-                      user/contrib-tools
-                    </p>
-                    <p className="text-xs text-[#878fa1] font-mono mt-0.5">
-                      ~/src/contrib-tools · 3 days ago
-                    </p>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Column: ACTIVITY */}
-          <div className="lg:col-span-5">
-            <p className="text-xs font-bold tracking-widest text-[#878fa1] uppercase mb-3 flex items-center gap-2">
-              <Activity className="w-3.5 h-3.5" />
-              <span>ACTIVITY</span>
+          {/* Right Column: RECENT ACTIVITY */}
+          <div className="lg:col-span-5 bg-[#1f2430] border border-[#2b3245] rounded-2xl p-6 shadow-xl">
+            <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-4 flex items-center gap-2">
+              <Activity className="w-3.5 h-3.5 text-[#598cf2]" />
+              <span>RECENT ACTIVITY</span>
             </p>
-            <div className="bg-[#1f2430] border border-[#2b3245] rounded-2xl p-6 shadow-xl space-y-4">
+
+            <div className="space-y-4">
               <div className="flex items-start justify-between pb-3 border-b border-[#222938]">
                 <div>
-                  <p className="text-xs font-semibold text-white">Indexed bitcoin/bitcoin</p>
-                  <p className="text-[11px] text-[#878fa1] mt-0.5">12k files parsed & indexed</p>
+                  <p className="text-sm font-semibold text-white">Indexed bitcoin/bitcoin</p>
+                  <p className="text-xs text-[#878fa1] mt-0.5">3,420 AST symbols parsed</p>
                 </div>
-                <span className="text-[11px] text-[#878fa1]">2 hours ago</span>
+                <span className="text-xs text-[#878fa1]">2h ago</span>
               </div>
 
               <div className="flex items-start justify-between pb-3 border-b border-[#222938]">
                 <div>
-                  <p className="text-xs font-semibold text-white">Voice session on validation.cpp</p>
-                  <p className="text-[11px] text-[#878fa1] mt-0.5">Walkthrough of CalculatePackageFee</p>
+                  <p className="text-sm font-semibold text-white">Ran test_bitcoin fee_tests</p>
+                  <p className="text-xs text-emerald-400 mt-0.5">12 test cases passed</p>
                 </div>
-                <span className="text-[11px] text-[#878fa1]">Yesterday</span>
-              </div>
-
-              <div className="flex items-start justify-between pb-3 border-b border-[#222938]">
-                <div>
-                  <p className="text-xs font-semibold text-white">Profile updated: Strict AI policy</p>
-                  <p className="text-[11px] text-[#878fa1] mt-0.5">Human authorship invariant verified</p>
-                </div>
-                <span className="text-[11px] text-[#878fa1]">2 days ago</span>
-              </div>
-
-              <div className="flex items-start justify-between pb-3 border-b border-[#222938]">
-                <div>
-                  <p className="text-xs font-semibold text-white">Ran test_bitcoin fee_tests</p>
-                  <p className="text-[11px] text-emerald-400 mt-0.5">12 test cases passed</p>
-                </div>
-                <span className="text-[11px] text-[#878fa1]">3 days ago</span>
+                <span className="text-xs text-[#878fa1]">3 days ago</span>
               </div>
 
               <div className="flex items-start justify-between">
                 <div>
-                  <p className="text-xs font-semibold text-white">Connected GitHub account</p>
-                  <p className="text-[11px] text-[#878fa1] mt-0.5">OAuth scope verified</p>
+                  <p className="text-sm font-semibold text-white">Connected GitHub account</p>
+                  <p className="text-xs text-[#878fa1] mt-0.5">OAuth scope verified</p>
                 </div>
-                <span className="text-[11px] text-[#878fa1]">1 week ago</span>
+                <span className="text-xs text-[#878fa1]">1 week ago</span>
               </div>
             </div>
           </div>
@@ -188,49 +165,45 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
       </div>
 
       {/* Bottom Step Indicator Footer */}
-      <div className="w-full pt-6 border-t border-[#222938]">
-        <div className="flex items-center justify-between mb-6 text-xs text-[#878fa1]">
-          <span>Open a project to continue your contribution workflow.</span>
-          <div className="flex items-center gap-4">
-            {onBack && (
-              <button
-                onClick={onBack}
-                className="flex items-center gap-1.5 hover:text-white transition-colors"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-            )}
+      <div className="w-full pt-6">
+        <div className="flex items-center justify-between mb-8 text-sm text-[#878fa1]">
+          {onBack && (
             <button
-              onClick={onComplete}
-              className="px-6 py-2 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-xs transition-all shadow-md active:scale-95 flex items-center gap-2"
+              onClick={onBack}
+              className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Launch bitcoin/bitcoin</span>
+              Back
             </button>
-          </div>
+          )}
+          <button
+            onClick={onComplete}
+            className="px-6 py-2.5 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-sm transition-all shadow-md active:scale-95 flex items-center gap-2 cursor-pointer ml-auto"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Launch bitcoin/bitcoin</span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-12 sm:gap-16">
+        <div className="flex items-center gap-10 sm:gap-14 border-t border-[#222938] pt-6">
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm text-[#878fa1]">Welcome</span>
+            <span className="text-sm font-medium text-[#878fa1]">Welcome</span>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm text-[#878fa1]">Git account</span>
+            <span className="text-sm font-medium text-[#878fa1]">Git account</span>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm text-[#878fa1]">AI provider</span>
+            <span className="text-sm font-medium text-[#878fa1]">AI provider</span>
           </div>
 
           <div className="flex items-center gap-3">
