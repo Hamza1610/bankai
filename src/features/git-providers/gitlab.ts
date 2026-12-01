@@ -1,5 +1,5 @@
 import { IGitForgeClient, GitValidationResult } from './types';
-import { createApiClient, handleAxiosError } from './base';
+import { createApiClient, handleAxiosError, normalizeGitInstanceUrl } from './base';
 
 export class GitLabClient implements IGitForgeClient {
   readonly provider = 'gitlab' as const;
@@ -21,10 +21,13 @@ export class GitLabClient implements IGitForgeClient {
       };
     }
 
-    const baseURL = (instanceUrl || this.defaultInstanceUrl).replace(/\/+$/, '');
+    const urlCheck = normalizeGitInstanceUrl(instanceUrl || this.defaultInstanceUrl);
+    if (!urlCheck.ok) {
+      return urlCheck.error;
+    }
 
     const http = createApiClient({
-      baseURL,
+      baseURL: urlCheck.url,
       headers: {
         'PRIVATE-TOKEN': trimmed,
         Accept: 'application/json',
@@ -34,20 +37,45 @@ export class GitLabClient implements IGitForgeClient {
 
     try {
       const response = await http.get<{
-        username: string;
+        username?: string;
         name?: string;
         email?: string;
         avatar_url?: string;
       }>('/api/v4/user');
 
+      if (
+        !response.data ||
+        typeof response.data !== 'object' ||
+        typeof response.data.username !== 'string' ||
+        response.data.username.trim().length === 0
+      ) {
+        return {
+          isValid: false,
+          error: {
+            code: 'INVALID_INSTANCE_URL',
+            message: `Endpoint at "${urlCheck.url}" did not return a valid GitLab user JSON profile.`,
+          },
+        };
+      }
+
+      let scopes: string[] = [];
+      try {
+        const tokenMeta = await http.get<{ scopes?: string[] }>('/api/v4/personal_access_tokens/self');
+        if (Array.isArray(tokenMeta.data?.scopes)) {
+          scopes = tokenMeta.data.scopes;
+        }
+      } catch {
+        // Older GitLab instances or OAuth tokens may not expose /personal_access_tokens/self
+      }
+
       return {
         isValid: true,
         profile: {
-          username: response.data.username || 'unknown',
+          username: response.data.username,
           displayName: response.data.name || response.data.username,
           email: response.data.email,
           avatarUrl: response.data.avatar_url,
-          scopes: ['read_api', 'read_repository'],
+          scopes,
         },
       };
     } catch (err: unknown) {

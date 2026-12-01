@@ -1,0 +1,93 @@
+import { ILlmProviderClient, LlmModelInfo, LlmProviderType, LlmTestResult, RoleMapping } from './types';
+import {
+  createAiApiClient,
+  ensureJsonObject,
+  handleAiAxiosError,
+  InvalidApiResponseError,
+  validateHttpEndpoint,
+} from './base';
+
+export class AnthropicClient implements ILlmProviderClient {
+  readonly provider: LlmProviderType = 'anthropic';
+  readonly defaultEndpoint: string = 'https://api.anthropic.com/v1';
+
+  async testConnection(apiKey: string, endpointUrl?: string): Promise<LlmTestResult> {
+    if (!apiKey || apiKey.trim().length === 0) {
+      return {
+        success: false,
+        error: {
+          code: 'INVALID_API_KEY',
+          message: 'Anthropic API key is required.',
+        },
+      };
+    }
+
+    const start = performance.now();
+    try {
+      const models = await this.listModels(apiKey, endpointUrl);
+      const latencyMs = Math.round(performance.now() - start);
+
+      if (models.length === 0) {
+        return {
+          success: false,
+          error: {
+            code: 'INVALID_RESPONSE',
+            message: 'Anthropic API responded, but returned zero available models.',
+          },
+        };
+      }
+
+      const defaultModel = models[0].id;
+      const roleMapping = this.getDefaultRoleMapping(defaultModel, models);
+
+      return {
+        success: true,
+        models,
+        defaultModel,
+        latencyMs,
+        roleMapping,
+      };
+    } catch (err) {
+      return handleAiAxiosError(err, 'Failed to connect to Anthropic API');
+    }
+  }
+
+  async listModels(apiKey: string, endpointUrl?: string): Promise<LlmModelInfo[]> {
+    const endpoint = validateHttpEndpoint(endpointUrl ?? this.defaultEndpoint);
+    const client = createAiApiClient(endpoint, {
+      'x-api-key': apiKey.trim(),
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    });
+
+    const response = await client.get('/models');
+    const payload = ensureJsonObject(response.data, 'Anthropic');
+
+    if (!Array.isArray(payload.data)) {
+      throw new InvalidApiResponseError(
+        'Anthropic /models response did not include a valid "data" model array.'
+      );
+    }
+
+    return payload.data
+      .filter((m: any) => m && typeof m.id === 'string' && m.id.length > 0)
+      .map((m: any) => ({
+        id: m.id,
+        name: m.display_name || m.id,
+        contextWindow: typeof m.context_window === 'number' ? m.context_window : undefined,
+        supportsVoice: false,
+        description: m.type ? `Anthropic ${m.type}` : undefined,
+      }));
+  }
+
+  getDefaultRoleMapping(selectedModelId: string, availableModels?: LlmModelInfo[]): RoleMapping {
+    const matched = availableModels?.find((m) => m.id === selectedModelId);
+    const label = matched?.name || selectedModelId;
+
+    return {
+      explanation: label || 'Not configured',
+      voicePartner: label ? 'Speech bridge (no native voice API)' : 'Not configured',
+      voiceSupported: false,
+    };
+  }
+}

@@ -45,3 +45,22 @@ export interface IGitForgeClient {
   validateToken(token: string, instanceUrl?: string): Promise<GitValidationResult>;
   getRequiredScopes(): string[];
 }
+
+export interface OAuthPkcePair {
+  codeVerifier: string;
+  codeChallenge: string;
+  state: string;
+}
+
+export interface OAuthConfig {
+  clientId: string;
+  authorizeUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+  redirectUri: string;
+}
+
+export interface OAuthCallbackResult {
+  code: string;
+  state: string;
+}

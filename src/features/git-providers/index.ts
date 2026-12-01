@@ -7,6 +7,7 @@ export * from './types';
 export * from './github';
 export * from './gitlab';
 export * from './forgejo';
+export * from './oauth';
 
 const clients: Record<GitForgeType, IGitForgeClient> = {
   github: new GitHubClient(),

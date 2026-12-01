@@ -1,95 +1,177 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
-  Check,
+  CheckCircle2,
+  AlertCircle,
+  ChevronDown,
 } from 'lucide-react';
-import { OsceLogo } from '@/components/common/BrandIcons';
+import { BankaiLogo } from '@/components/common/BrandIcons';
+import {
+  getLlmProviderClient,
+  LlmProviderType,
+  LlmModelInfo,
+  RoleMapping,
+} from '@/features/ai-providers';
 
 interface Step3Props {
   onNext: () => void;
   onBack: () => void;
 }
 
+interface ProviderMeta {
+  id: LlmProviderType;
+  name: string;
+  subtitle: string;
+  defaultEndpoint?: string;
+}
+
+const PROVIDERS: ProviderMeta[] = [
+  {
+    id: 'anthropic',
+    name: 'Anthropic (Claude)',
+    subtitle: 'Cloud API · Claude models',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    subtitle: 'Cloud API · GPT models',
+  },
+  {
+    id: 'ollama',
+    name: 'Local (Ollama)',
+    subtitle: 'localhost:11434 · /api/tags',
+    defaultEndpoint: 'http://localhost:11434',
+  },
+  {
+    id: 'custom',
+    name: 'Custom endpoint',
+    subtitle: 'OpenAI-compatible API',
+    defaultEndpoint: 'http://localhost:8000/v1',
+  },
+];
+
 export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
-  const [selectedProvider, setSelectedProvider] = useState<'anthropic' | 'openai' | 'ollama' | 'custom'>('anthropic');
-  const [keys, setKeys] = useState<{ [key: string]: string }>({
+  const [selectedProvider, setSelectedProvider] = useState<LlmProviderType>('anthropic');
+  const [keys, setKeys] = useState<{ [key in LlmProviderType]: string }>({
     anthropic: '',
     openai: '',
     ollama: 'http://localhost:11434',
     custom: 'http://localhost:8000/v1',
   });
+  const [customApiKey, setCustomApiKey] = useState('');
+  const [selectedModels, setSelectedModels] = useState<{ [key in LlmProviderType]?: string }>({});
+  const [availableModels, setAvailableModels] = useState<{ [key in LlmProviderType]?: LlmModelInfo[] }>({});
+  const [roleMappings, setRoleMappings] = useState<{ [key in LlmProviderType]?: RoleMapping }>({});
+
   const [showKey, setShowKey] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
-  const [isTested, setIsTested] = useState(false);
+  const [testStatus, setTestStatus] = useState<{
+    tested: boolean;
+    success: boolean;
+    latencyMs?: number;
+    errorMessage?: string;
+  }>({
+    tested: false,
+    success: false,
+  });
 
-  const providers = [
-    {
-      id: 'anthropic',
-      name: 'Anthropic (Claude)',
-      subtitle: 'Recommended · explanation + voice',
-      defaultModel: 'claude-sonnet-4',
-      explanationModel: 'Claude Sonnet',
-      voiceModel: 'Claude Sonnet',
-    },
-    {
-      id: 'openai',
-      name: 'OpenAI',
-      subtitle: 'Optional · GPT models',
-      defaultModel: 'gpt-4o',
-      explanationModel: 'GPT-4o',
-      voiceModel: 'GPT-4o',
-    },
-    {
-      id: 'ollama',
-      name: 'Local (Ollama)',
-      subtitle: 'localhost:11434',
-      defaultModel: 'llama3.3',
-      explanationModel: 'Llama 3.3',
-      voiceModel: 'Whisper local',
-    },
-    {
-      id: 'custom',
-      name: 'Custom endpoint',
-      subtitle: 'OpenAI-compatible API',
-      defaultModel: 'custom-model',
-      explanationModel: 'Custom',
-      voiceModel: 'Custom',
-    },
-  ];
+  const activeProvider = PROVIDERS.find((p) => p.id === selectedProvider) || PROVIDERS[0];
+  const isUrlField = selectedProvider === 'ollama' || selectedProvider === 'custom';
 
-  const currentProvider = providers.find((p) => p.id === selectedProvider) || providers[0];
+  const handleProviderSelect = (providerId: LlmProviderType) => {
+    setSelectedProvider(providerId);
+    const hasVerifiedModels = (availableModels[providerId]?.length ?? 0) > 0;
+    setTestStatus({
+      tested: hasVerifiedModels,
+      success: hasVerifiedModels,
+    });
+  };
 
   const handleKeyChange = (val: string) => {
     setKeys((prev) => ({ ...prev, [selectedProvider]: val }));
-    setIsTested(false);
+    setAvailableModels((prev) => ({ ...prev, [selectedProvider]: undefined }));
+    setSelectedModels((prev) => ({ ...prev, [selectedProvider]: undefined }));
+    setRoleMappings((prev) => ({ ...prev, [selectedProvider]: undefined }));
+    setTestStatus({ tested: false, success: false });
   };
 
-  const handleTestConnection = () => {
-    setIsTesting(true);
-    setTimeout(() => {
-      setIsTesting(false);
-      setIsTested(true);
-    }, 500);
+  const handleCustomApiKeyChange = (val: string) => {
+    setCustomApiKey(val);
+    setTestStatus({ tested: false, success: false });
   };
+
+  const handleModelChange = (modelId: string) => {
+    setSelectedModels((prev) => ({ ...prev, [selectedProvider]: modelId }));
+    const client = getLlmProviderClient(selectedProvider);
+    const updatedMapping = client.getDefaultRoleMapping(modelId, availableModels[selectedProvider]);
+    setRoleMappings((prev) => ({ ...prev, [selectedProvider]: updatedMapping }));
+  };
+
+  const handleTestConnection = async () => {
+    setIsTesting(true);
+    setTestStatus({ tested: false, success: false });
+
+    try {
+      const client = getLlmProviderClient(selectedProvider);
+      const currentVal = keys[selectedProvider];
+      const endpoint = isUrlField ? currentVal : undefined;
+      const apiKey =
+        selectedProvider === 'custom'
+          ? customApiKey
+          : isUrlField
+          ? ''
+          : currentVal;
+
+      const result = await client.testConnection(apiKey, endpoint);
+
+      if (result.success) {
+        setAvailableModels((prev) => ({ ...prev, [selectedProvider]: result.models }));
+        setRoleMappings((prev) => ({ ...prev, [selectedProvider]: result.roleMapping }));
+        setSelectedModels((prev) => ({ ...prev, [selectedProvider]: result.defaultModel }));
+        setTestStatus({
+          tested: true,
+          success: true,
+          latencyMs: result.latencyMs,
+        });
+      } else {
+        setAvailableModels((prev) => ({ ...prev, [selectedProvider]: undefined }));
+        setSelectedModels((prev) => ({ ...prev, [selectedProvider]: undefined }));
+        setRoleMappings((prev) => ({ ...prev, [selectedProvider]: undefined }));
+        setTestStatus({
+          tested: true,
+          success: false,
+          errorMessage: result.error.message,
+        });
+      }
+    } catch (err: any) {
+      setTestStatus({
+        tested: true,
+        success: false,
+        errorMessage: err.message || 'Connection test failed',
+      });
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const currentRoleMapping = roleMappings[selectedProvider];
+  const currentModelList = availableModels[selectedProvider];
+  const currentSelectedModel = selectedModels[selectedProvider];
 
   return (
     <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
+          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
           <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
-            <OsceLogo className="w-5 h-5 text-[#598cf2]" />
+            <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
-            <span className="text-xs font-semibold tracking-wider text-[#878fa1] ml-2">
-              Setup · Step 3 of 4
-            </span>
-          </div>
+          <span className="text-xs font-semibold tracking-wider text-[#878fa1] ml-1">
+            Setup · Step 3 of 4
+          </span>
         </div>
 
         <button
@@ -122,24 +204,27 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
               </p>
 
               <div className="space-y-3">
-                {providers.map((p) => {
+                {PROVIDERS.map((p) => {
                   const isSelected = selectedProvider === p.id;
+                  const isVerified = (availableModels[p.id]?.length ?? 0) > 0;
                   return (
                     <div
                       key={p.id}
-                      onClick={() => {
-                        setSelectedProvider(p.id as any);
-                        setIsTested(false);
-                      }}
+                      onClick={() => handleProviderSelect(p.id)}
                       className={`p-4 rounded-xl border cursor-pointer transition-all ${
                         isSelected
                           ? 'bg-[#2a406c] border-[#4b7beb] shadow-md'
                           : 'bg-[#151923] border-[#262e3d] hover:bg-[#1a2130] hover:border-[#333d50]'
                       }`}
                     >
-                      <p className="text-base font-semibold text-white leading-tight">
-                        {p.name}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-base font-semibold text-white leading-tight">
+                          {p.name}
+                        </p>
+                        {isVerified && (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        )}
+                      </div>
                       <p className="text-xs text-[#a0a8b9] mt-1">
                         {p.subtitle}
                       </p>
@@ -153,10 +238,10 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
             <div className="md:col-span-8 lg:col-span-8 space-y-6">
               <div>
                 <h2 className="text-2xl sm:text-3xl font-bold text-white">
-                  {currentProvider.name}
+                  {activeProvider.name}
                 </h2>
                 <p className="text-sm text-[#878fa1] mt-1">
-                  Connected role defaults: explanation, voice partner
+                  Models and role mappings are loaded directly from the live provider endpoint
                 </p>
               </div>
 
@@ -165,11 +250,11 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
                 {/* API Key or Endpoint */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
-                    {selectedProvider === 'ollama' || selectedProvider === 'custom' ? 'ENDPOINT URL' : 'API KEY'}
+                    {isUrlField ? 'ENDPOINT URL' : 'API KEY'}
                   </label>
                   <div className="relative flex items-center">
                     <input
-                      type={showKey ? 'text' : 'password'}
+                      type={showKey || isUrlField ? 'text' : 'password'}
                       value={keys[selectedProvider]}
                       onChange={(e) => handleKeyChange(e.target.value)}
                       placeholder={
@@ -177,32 +262,77 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
                           ? 'sk-ant-api03-...'
                           : selectedProvider === 'openai'
                           ? 'sk-proj-...'
-                          : 'http://localhost:11434'
+                          : activeProvider.defaultEndpoint || 'https://...'
                       }
                       className="w-full pl-4 pr-12 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono focus:outline-none focus:border-[#598cf2]"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey(!showKey)}
-                      className="absolute right-3.5 p-1 text-[#878fa1] hover:text-white transition-colors cursor-pointer"
-                      title={showKey ? 'Hide key' : 'Show key'}
-                    >
-                      {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
+                    {!isUrlField && (
+                      <button
+                        type="button"
+                        onClick={() => setShowKey(!showKey)}
+                        className="absolute right-3.5 p-1 text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+                        title={showKey ? 'Hide key' : 'Show key'}
+                      >
+                        {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                {/* Default Model */}
+                {/* Optional API Key for Custom OpenAI-compatible Endpoints */}
+                {selectedProvider === 'custom' && (
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
+                      API KEY (OPTIONAL)
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={customApiKey}
+                        onChange={(e) => handleCustomApiKeyChange(e.target.value)}
+                        placeholder="Optional Bearer token"
+                        className="w-full pl-4 pr-12 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono focus:outline-none focus:border-[#598cf2]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey(!showKey)}
+                        className="absolute right-3.5 p-1 text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+                        title={showKey ? 'Hide key' : 'Show key'}
+                      >
+                        {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Default Model (Strictly populated from API response) */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
                     DEFAULT MODEL
                   </label>
-                  <div className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono">
-                    {currentProvider.defaultModel}
-                  </div>
+                  {currentModelList && currentModelList.length > 0 ? (
+                    <div className="relative">
+                      <select
+                        value={currentSelectedModel || ''}
+                        onChange={(e) => handleModelChange(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
+                      >
+                        {currentModelList.map((m) => (
+                          <option key={m.id} value={m.id} className="bg-[#14171f] text-white font-mono">
+                            {m.name || m.id} {m.supportsVoice ? '(Native Voice)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="absolute right-4 top-4 w-4 h-4 text-[#878fa1] pointer-events-none" />
+                    </div>
+                  ) : (
+                    <div className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] text-base">
+                      Test connection to fetch available models
+                    </div>
+                  )}
                 </div>
 
-                {/* Role Mapping (Clean, standardized styling, no double dashes or ascii arrows) */}
+                {/* Role Mapping */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
                     ROLE MAPPING
@@ -210,15 +340,27 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm text-[#d1d5db]">
                       <span className="text-[#878fa1]">Explanation: </span>
-                      <span className="text-white font-medium">{currentProvider.explanationModel}</span>
+                      <span className={currentRoleMapping ? 'text-white font-medium' : 'text-[#878fa1]'}>
+                        {currentRoleMapping ? currentRoleMapping.explanation : 'Pending model fetch'}
+                      </span>
                     </div>
 
                     <div className="px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm text-[#d1d5db]">
                       <span className="text-[#878fa1]">Voice: </span>
-                      <span className="text-white font-medium">{currentProvider.voiceModel}</span>
+                      <span className={currentRoleMapping ? 'text-white font-medium' : 'text-[#878fa1]'}>
+                        {currentRoleMapping ? currentRoleMapping.voicePartner : 'Pending model fetch'}
+                      </span>
                     </div>
                   </div>
                 </div>
+
+                {/* Status Notice on failure */}
+                {testStatus.tested && !testStatus.success && testStatus.errorMessage && (
+                  <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-3 text-rose-300 text-sm">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{testStatus.errorMessage}</span>
+                  </div>
+                )}
 
                 {/* Test Connection Control */}
                 <div className="pt-2 flex items-center justify-between">
@@ -226,11 +368,15 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
                     type="button"
                     onClick={handleTestConnection}
                     disabled={isTesting}
-                    className="inline-flex items-center gap-2.5 px-4 py-2 rounded-lg bg-[#14171f] hover:bg-[#1a202d] border border-[#2b3548] text-sm font-medium text-[#d1d5db] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-[#14171f] hover:bg-[#1a202d] border border-[#2b3548] text-sm font-medium text-[#d1d5db] transition-colors cursor-pointer"
                   >
                     <div
                       className={`w-3 h-3 rounded-full transition-colors ${
-                        isTested ? 'bg-emerald-400' : 'bg-emerald-500/70'
+                        testStatus.tested && testStatus.success
+                          ? 'bg-emerald-400 ring-2 ring-emerald-500/30'
+                          : testStatus.tested && !testStatus.success
+                          ? 'bg-rose-500 ring-2 ring-rose-500/30'
+                          : 'bg-[#525b6e]'
                       }`}
                     />
                     {isTesting ? (
@@ -238,8 +384,13 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         Testing...
                       </span>
+                    ) : testStatus.tested && testStatus.success ? (
+                      <span className="flex items-center gap-1.5 text-emerald-400">
+                        <CheckCircle2 className="w-4 h-4" />
+                        Connected {testStatus.latencyMs !== undefined ? `(${testStatus.latencyMs}ms)` : ''}
+                      </span>
                     ) : (
-                      <span>{isTested ? 'Connection verified' : 'Test connection'}</span>
+                      <span>Test connection</span>
                     )}
                   </button>
 

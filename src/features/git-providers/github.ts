@@ -1,5 +1,5 @@
 import { IGitForgeClient, GitValidationResult } from './types';
-import { createApiClient, handleAxiosError } from './base';
+import { createApiClient, handleAxiosError, normalizeGitInstanceUrl } from './base';
 
 export class GitHubClient implements IGitForgeClient {
   readonly provider = 'github' as const;
@@ -21,10 +21,13 @@ export class GitHubClient implements IGitForgeClient {
       };
     }
 
-    const baseURL = (instanceUrl || this.defaultInstanceUrl).replace(/\/+$/, '');
+    const urlCheck = normalizeGitInstanceUrl(instanceUrl || this.defaultInstanceUrl);
+    if (!urlCheck.ok) {
+      return urlCheck.error;
+    }
 
     const http = createApiClient({
-      baseURL,
+      baseURL: urlCheck.url,
       headers: {
         Authorization: `Bearer ${trimmed}`,
         Accept: 'application/vnd.github+json',
@@ -35,24 +38,39 @@ export class GitHubClient implements IGitForgeClient {
 
     try {
       const response = await http.get<{
-        login: string;
+        login?: string;
         name?: string;
         email?: string;
         avatar_url?: string;
       }>('/user');
 
-      // GitHub exposes granted OAuth scopes in header for Classic tokens (ghp_)
-      const rawScopes = response.headers['x-oauth-scopes'] || '';
-      const scopes = typeof rawScopes === 'string' && rawScopes.length > 0
-        ? rawScopes.split(',').map((s) => s.trim())
-        : trimmed.startsWith('github_pat_')
-        ? ['fine-grained-token']
-        : ['repo'];
+      if (
+        !response.data ||
+        typeof response.data !== 'object' ||
+        typeof response.data.login !== 'string' ||
+        response.data.login.trim().length === 0
+      ) {
+        return {
+          isValid: false,
+          error: {
+            code: 'INVALID_INSTANCE_URL',
+            message: `Endpoint at "${urlCheck.url}" did not return a valid GitHub user JSON profile.`,
+          },
+        };
+      }
+
+      const rawScopes = response.headers?.['x-oauth-scopes'] || '';
+      const scopes =
+        typeof rawScopes === 'string' && rawScopes.trim().length > 0
+          ? rawScopes.split(',').map((s) => s.trim()).filter(Boolean)
+          : trimmed.startsWith('github_pat_')
+          ? ['fine-grained-token']
+          : [];
 
       return {
         isValid: true,
         profile: {
-          username: response.data.login || 'unknown',
+          username: response.data.login,
           displayName: response.data.name || response.data.login,
           email: response.data.email,
           avatarUrl: response.data.avatar_url,

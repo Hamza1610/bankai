@@ -1,6 +1,6 @@
 import React from 'react';
-import { ArrowLeft, ArrowDown, Folder, ChevronRight, Activity, Clock, Settings, Sparkles } from 'lucide-react';
-import { OsceLogo } from '@/components/common/BrandIcons';
+import { ArrowDown, Folder, ChevronRight, Activity, Clock, Settings, Sparkles } from 'lucide-react';
+import { BankaiLogo } from '@/components/common/BrandIcons';
 
 interface Step4Props {
   onComplete: () => void;
@@ -13,15 +13,13 @@ export const Step4WorkspaceReady: React.FC<Step4Props> = ({ onComplete, onBack }
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
+          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
           <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
-            <OsceLogo className="w-5 h-5 text-[#598cf2]" />
+            <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
-            <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-2">
-              Setup · Step 4 of 4
-            </span>
-          </div>
+          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+            Setup · Step 4 of 4
+          </span>
         </div>
 
         <button

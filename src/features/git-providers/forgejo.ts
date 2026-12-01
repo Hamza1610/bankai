@@ -1,5 +1,5 @@
 import { IGitForgeClient, GitValidationResult } from './types';
-import { createApiClient, handleAxiosError } from './base';
+import { createApiClient, handleAxiosError, normalizeGitInstanceUrl } from './base';
 
 export class ForgejoClient implements IGitForgeClient {
   readonly provider = 'forgejo' as const;
@@ -21,10 +21,17 @@ export class ForgejoClient implements IGitForgeClient {
       };
     }
 
-    let baseURL = (instanceUrl || this.defaultInstanceUrl).trim().replace(/\/+$/, '');
-    if (!baseURL.startsWith('http://') && !baseURL.startsWith('https://')) {
-      baseURL = `https://${baseURL}`;
+    let rawUrl = (instanceUrl || this.defaultInstanceUrl).trim();
+    if (rawUrl && !rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
+      rawUrl = `https://${rawUrl}`;
     }
+
+    const urlCheck = normalizeGitInstanceUrl(rawUrl);
+    if (!urlCheck.ok) {
+      return urlCheck.error;
+    }
+
+    const baseURL = urlCheck.url;
 
     const http = createApiClient({
       baseURL,
@@ -44,7 +51,20 @@ export class ForgejoClient implements IGitForgeClient {
         avatar_url?: string;
       }>('/api/v1/user');
 
-      const username = response.data.username || response.data.login || 'unknown';
+      const username =
+        typeof response.data === 'object' && response.data !== null
+          ? response.data.username || response.data.login
+          : undefined;
+
+      if (typeof username !== 'string' || username.trim().length === 0) {
+        return {
+          isValid: false,
+          error: {
+            code: 'INVALID_INSTANCE_URL',
+            message: `Instance at "${baseURL}" did not return a valid Forgejo/Gitea user JSON profile.`,
+          },
+        };
+      }
 
       return {
         isValid: true,
@@ -53,7 +73,7 @@ export class ForgejoClient implements IGitForgeClient {
           displayName: response.data.full_name || username,
           email: response.data.email,
           avatarUrl: response.data.avatar_url,
-          scopes: ['repo', 'user'],
+          scopes: [],
         },
       };
     } catch (err: unknown) {
