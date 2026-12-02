@@ -1,0 +1,1071 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowUp,
+  ChevronDown,
+  Code2,
+  FileCode2,
+  GitCompare,
+  Loader2,
+  Mic,
+  MicOff,
+  MoreHorizontal,
+  Plus,
+  Sparkles,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
+import { getLlmProviderClient } from '@/features/ai-providers';
+import {
+  parseWorkspaceActions,
+  validateWorkspaceAction,
+  WorkspaceAction,
+} from '@/features/ai-orchestrator/actions';
+import { buildGroundedPartnerMessages } from '@/features/ai-orchestrator/promptBuilder';
+import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
+import type {
+  ChatContextItem,
+  ChatMessageRecord,
+  ChatSessionRecord,
+  ContributionProfileRecord,
+  FileTreeNode,
+  IndexedSymbolRecord,
+  PartnerMode,
+  ProjectRecord,
+  SymbolEdgeRecord,
+} from '@/features/backend/types';
+import type { HighlightRange, OpenEditorTab } from '@/features/workspace/types';
+
+export interface AiPartnerService {
+  listChatSessions: (projectId: string) => Promise<ChatSessionRecord[]>;
+  createChatSession: (
+    projectId: string,
+    title: string,
+    mode: PartnerMode,
+    linkedFile?: string | null,
+    linkedStartLine?: number | null,
+    linkedEndLine?: number | null
+  ) => Promise<ChatSessionRecord>;
+  listChatMessages: (sessionId: string) => Promise<ChatMessageRecord[]>;
+  appendChatMessage: (
+    sessionId: string,
+    role: 'user' | 'partner',
+    personaMode: PartnerMode,
+    modelUsed: string | null,
+    content: string,
+    actionsJson: string,
+    contexts: ChatContextItem[]
+  ) => Promise<ChatMessageRecord>;
+  queryIndexedSymbols: (projectId: string, query: string) => Promise<IndexedSymbolRecord[]>;
+  getSymbolReferences: (projectId: string, symbolName: string) => Promise<SymbolEdgeRecord[]>;
+  readFileLinesCount?: (relativePath: string) => number | undefined;
+  getGitDiff: (projectRoot: string, relativePath: string) => Promise<string>;
+}
+
+const defaultAiPartnerService: AiPartnerService = {
+  listChatSessions: (projectId) =>
+    isTauriRuntime() ? backendApi.listChatSessions(projectId) : Promise.resolve([]),
+  createChatSession: (projectId, title, mode, linkedFile = null, start = null, end = null) =>
+    isTauriRuntime()
+      ? backendApi.createChatSession(projectId, title, mode, linkedFile, start, end)
+      : Promise.resolve({
+          id: `local-session-${Date.now()}`,
+          projectId,
+          title,
+          mode,
+          linkedFile: linkedFile ?? null,
+          linkedStartLine: start ?? null,
+          linkedEndLine: end ?? null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }),
+  listChatMessages: (sessionId) =>
+    isTauriRuntime() ? backendApi.listChatMessages(sessionId) : Promise.resolve([]),
+  appendChatMessage: (sessionId, role, personaMode, modelUsed, content, actionsJson, contexts) =>
+    isTauriRuntime()
+      ? backendApi.appendChatMessage(
+          sessionId,
+          role,
+          personaMode,
+          modelUsed,
+          content,
+          actionsJson,
+          contexts
+        )
+      : Promise.resolve({
+          id: `local-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          sessionId,
+          role,
+          personaMode,
+          modelUsed,
+          content,
+          actionsJson,
+          contexts,
+          createdAt: Date.now(),
+        }),
+  queryIndexedSymbols: (projectId, query) =>
+    isTauriRuntime() ? backendApi.queryIndexedSymbols(projectId, query, 20) : Promise.resolve([]),
+  getSymbolReferences: (projectId, symbolName) =>
+    isTauriRuntime()
+      ? backendApi.getSymbolReferences(projectId, symbolName)
+      : Promise.resolve([]),
+  getGitDiff: (projectRoot, relativePath) =>
+    isTauriRuntime() ? backendApi.gitFileDiff(projectRoot, relativePath) : Promise.resolve(''),
+};
+
+function flattenFilePaths(nodes: FileTreeNode[]): string[] {
+  const out: string[] = [];
+  for (const n of nodes) {
+    if (n.isDir) {
+      out.push(...flattenFilePaths(n.children));
+    } else {
+      out.push(n.relativePath);
+    }
+  }
+  return out;
+}
+
+interface AttachedContext extends ChatContextItem {
+  snippet?: string;
+}
+
+interface AiPartnerPanelProps {
+  project: ProjectRecord;
+  profile: ContributionProfileRecord | null;
+  llmConfig: VerifiedLlmConfig | null;
+  fileTree: FileTreeNode[];
+  openTabs: OpenEditorTab[];
+  activeFile: OpenEditorTab | null;
+  highlightRange: HighlightRange | null;
+  initialPartnerMode?: PartnerMode;
+  pendingContextRequest?: {
+    relativePath: string;
+    startLine: number;
+    endLine: number;
+    seq: number;
+  } | null;
+  onOpenAndHighlight: (relativePath: string, startLine: number, endLine?: number) => void;
+  onOpenSettings: () => void;
+  onCollapsePanel: () => void;
+  service?: AiPartnerService;
+}
+
+export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
+  project,
+  profile,
+  llmConfig,
+  fileTree,
+  openTabs,
+  activeFile,
+  highlightRange,
+  initialPartnerMode = 'teach',
+  pendingContextRequest,
+  onOpenAndHighlight,
+  onOpenSettings,
+  onCollapsePanel,
+  service = defaultAiPartnerService,
+}) => {
+  const [sessions, setSessions] = useState<ChatSessionRecord[]>([]);
+  const [activeSession, setActiveSession] = useState<ChatSessionRecord | null>(null);
+  const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
+  const [partnerMode, setPartnerMode] = useState<PartnerMode>(initialPartnerMode);
+
+  useEffect(() => {
+    setPartnerMode(initialPartnerMode);
+  }, [initialPartnerMode]);
+
+  const [promptInput, setPromptInput] = useState('');
+  const [attachedContexts, setAttachedContexts] = useState<AttachedContext[]>([]);
+  const [showContextMenu, setShowContextMenu] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [symbolSuggestions, setSymbolSuggestions] = useState<IndexedSymbolRecord[]>([]);
+
+  const [isSending, setIsSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [voiceMode, setVoiceMode] = useState<'guidance' | 'push-to-talk' | 'text-only'>(
+    llmConfig?.voiceSupported ? 'guidance' : 'text-only'
+  );
+  const [isListening, setIsListening] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+
+  const feedEndRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<any>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+
+  // Load persisted sessions for active project
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const list = await service.listChatSessions(project.id);
+        if (!active) return;
+        setSessions(list);
+        if (list.length > 0) {
+          setActiveSession(list[0]);
+          setPartnerMode(list[0].mode);
+          const msgs = await service.listChatMessages(list[0].id);
+          if (active) setMessages(msgs);
+        } else {
+          setActiveSession(null);
+          setMessages([]);
+        }
+      } catch {
+        // Fresh empty thread
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [project.id, service]);
+
+  // Attach context automatically when triggered from CodeEditor "Ask Partner"
+  useEffect(() => {
+    if (!pendingContextRequest) return;
+    const { relativePath, startLine, endLine } = pendingContextRequest;
+    const targetTab = openTabs.find((t) => t.relativePath === relativePath);
+    const snippet = targetTab
+      ? targetTab.content
+          .split('\n')
+          .slice(startLine - 1, endLine)
+          .map((l, idx) => `${startLine + idx}: ${l}`)
+          .join('\n')
+      : undefined;
+
+    const label = `${relativePath.split('/').pop()}:${startLine}-${endLine}`;
+    setAttachedContexts((prev) => {
+      if (prev.some((c) => c.label === label)) return prev;
+      return [
+        ...prev,
+        {
+          contextKind: 'selection',
+          relativePath,
+          startLine,
+          endLine,
+          label,
+          snippet,
+        },
+      ];
+    });
+  }, [pendingContextRequest, openTabs]);
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+  }, [messages.length]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop?.();
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const handleNewChat = async () => {
+    setChatError(null);
+    setShowMoreMenu(false);
+    const session = await service.createChatSession(
+      project.id,
+      'New walkthrough',
+      partnerMode,
+      activeFile?.relativePath || null,
+      highlightRange?.startLine || null,
+      highlightRange?.endLine || null
+    );
+    setSessions((prev) => [session, ...prev]);
+    setActiveSession(session);
+    setMessages([]);
+  };
+
+  const handleSelectSession = async (session: ChatSessionRecord) => {
+    setShowMoreMenu(false);
+    setActiveSession(session);
+    setPartnerMode(session.mode);
+    const loaded = await service.listChatMessages(session.id);
+    setMessages(loaded);
+  };
+
+  const dispatchValidatedActions = useCallback(
+    (actions: WorkspaceAction[]) => {
+      const knownFiles = flattenFilePaths(fileTree);
+      // Include currently open tabs cleanly even if tree wasn't expanded deeply
+      for (const tab of openTabs) {
+        if (!knownFiles.includes(tab.relativePath)) {
+          knownFiles.push(tab.relativePath);
+        }
+      }
+
+      const maxLinesByPath: Record<string, number> = {};
+      for (const tab of openTabs) {
+        maxLinesByPath[tab.relativePath] = tab.content.split('\n').length;
+      }
+
+      const validated: WorkspaceAction[] = [];
+      for (const action of actions) {
+        const valid = validateWorkspaceAction(action, knownFiles, maxLinesByPath);
+        if (!valid) continue;
+        validated.push(valid);
+
+        if (valid.type === 'open_file') {
+          onOpenAndHighlight(valid.path, 1, 1);
+        } else if (valid.type === 'scroll_to_line') {
+          onOpenAndHighlight(valid.path, valid.line, valid.line);
+        } else if (valid.type === 'highlight_range') {
+          onOpenAndHighlight(valid.path, valid.startLine, valid.endLine);
+        }
+      }
+      return validated;
+    },
+    [fileTree, openTabs, onOpenAndHighlight]
+  );
+
+  const speakGuidanceIfEnabled = (text: string) => {
+    if (voiceMode !== 'guidance') return;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text.slice(0, 500));
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Ignore TTS engine unavailability
+      }
+    }
+  };
+
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const prompt = promptInput.trim();
+    if (!prompt || isSending) return;
+
+    setChatError(null);
+    if (!llmConfig || !llmConfig.selectedModel) {
+      setChatError('No LLM provider configured yet. Configure one in Settings first.');
+      return;
+    }
+
+    setIsSending(true);
+    try {
+      let currentSession = activeSession;
+      if (!currentSession) {
+        const title = prompt.length > 42 ? `${prompt.slice(0, 42)}...` : prompt;
+        currentSession = await service.createChatSession(
+          project.id,
+          title,
+          partnerMode,
+          activeFile?.relativePath || null,
+          highlightRange?.startLine || null,
+          highlightRange?.endLine || null
+        );
+        setSessions((prev) => [currentSession!, ...prev]);
+        setActiveSession(currentSession);
+      }
+
+      const contextsSnapshot = [...attachedContexts];
+      const userMsg = await service.appendChatMessage(
+        currentSession.id,
+        'user',
+        partnerMode,
+        llmConfig.selectedModel,
+        prompt,
+        '[]',
+        contextsSnapshot.map(({ snippet: _s, ...c }) => c)
+      );
+      setMessages((prev) => [...prev, userMsg]);
+      setPromptInput('');
+      setAttachedContexts([]);
+
+      // Ground LLM with indexed symbols & call-site edges matching prompt tokens or active file
+      const tokens = prompt
+        .split(/[^A-Za-z0-9_]+/)
+        .filter((t) => t.length >= 3)
+        .slice(0, 3);
+      let relevantSymbols: IndexedSymbolRecord[] = [];
+      let symbolCallers: SymbolEdgeRecord[] = [];
+
+      if (tokens.length > 0) {
+        const symLists = await Promise.all(
+          tokens.map((tok) => service.queryIndexedSymbols(project.id, tok).catch(() => []))
+        );
+        relevantSymbols = symLists.flat();
+        if (relevantSymbols.length > 0) {
+          symbolCallers = await service
+            .getSymbolReferences(project.id, relevantSymbols[0].symbolName)
+            .catch(() => []);
+        }
+      }
+
+      const groundedMessages = buildGroundedPartnerMessages({
+        project,
+        profile,
+        mode: partnerMode,
+        userPrompt: prompt,
+        history: messages.map((m) => ({ role: m.role, content: m.content })),
+        activeFile,
+        attachedContexts: contextsSnapshot,
+        relevantSymbols,
+        symbolCallers,
+      });
+
+      const client = getLlmProviderClient(llmConfig.provider);
+      const response = await client.sendChat({
+        apiKey: llmConfig.apiKey,
+        model: llmConfig.selectedModel,
+        endpointUrl: llmConfig.endpointUrl,
+        messages: groundedMessages,
+      });
+
+      if (!response.success) {
+        setChatError(response.error.message);
+        return;
+      }
+
+      const parsed = parseWorkspaceActions(response.content);
+      const dispatchedActions = dispatchValidatedActions(parsed.actions);
+
+      const partnerMsg = await service.appendChatMessage(
+        currentSession.id,
+        'partner',
+        partnerMode,
+        response.model,
+        parsed.displayText || response.content,
+        JSON.stringify(dispatchedActions),
+        []
+      );
+
+      setMessages((prev) => [...prev, partnerMsg]);
+      speakGuidanceIfEnabled(parsed.displayText || response.content);
+    } catch (err: any) {
+      setChatError(typeof err === 'string' ? err : err?.message || 'Failed to get AI response.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleToggleMic = async () => {
+    setAudioError(null);
+    if (isListening) {
+      recognitionRef.current?.stop?.();
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRec =
+      typeof window !== 'undefined'
+        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        : null;
+
+    if (SpeechRec) {
+      try {
+        const recognition = new SpeechRec();
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.lang = 'en-US';
+        recognition.onresult = (event: any) => {
+          const transcript = event?.results?.[0]?.[0]?.transcript;
+          if (transcript) {
+            setPromptInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          }
+          setIsListening(false);
+        };
+        recognition.onerror = (ev: any) => {
+          setAudioError(`Microphone recognition error: ${ev?.error || 'permission denied'}`);
+          setIsListening(false);
+        };
+        recognition.onend = () => setIsListening(false);
+        recognitionRef.current = recognition;
+        recognition.start();
+        setIsListening(true);
+        return;
+      } catch (err: any) {
+        setAudioError(err?.message || 'Unable to start voice recognition.');
+        return;
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        setIsListening(true);
+      } catch (err: any) {
+        setAudioError(err?.message || 'Microphone access denied or hardware unavailable.');
+      }
+    } else {
+      setAudioError('Audio capture API is unavailable in this environment.');
+    }
+  };
+
+  const handleOpenAudioDevices = async () => {
+    setShowAudioMenu((prev) => !prev);
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        setAudioDevices(devices.filter((d) => d.kind === 'audioinput'));
+      } catch {
+        setAudioDevices([]);
+      }
+    }
+  };
+
+  const handleOpenContextMenu = async () => {
+    const next = !showContextMenu;
+    setShowContextMenu(next);
+    if (next) {
+      const syms = await service.queryIndexedSymbols(project.id, '').catch(() => []);
+      setSymbolSuggestions(syms.slice(0, 6));
+    }
+  };
+
+  const attachCurrentFile = () => {
+    if (!activeFile) return;
+    const label = activeFile.fileName;
+    if (!attachedContexts.some((c) => c.label === label)) {
+      setAttachedContexts((prev) => [
+        ...prev,
+        {
+          contextKind: 'file',
+          relativePath: activeFile.relativePath,
+          startLine: 1,
+          endLine: activeFile.content.split('\n').length,
+          label,
+        },
+      ]);
+    }
+    setShowContextMenu(false);
+  };
+
+  const attachCurrentSelection = () => {
+    if (!highlightRange) return;
+    const label = `${highlightRange.relativePath.split('/').pop()}:${highlightRange.startLine}-${highlightRange.endLine}`;
+    const tab = openTabs.find((t) => t.relativePath === highlightRange.relativePath);
+    const snippet = tab
+      ? tab.content
+          .split('\n')
+          .slice(highlightRange.startLine - 1, highlightRange.endLine)
+          .map((l, idx) => `${highlightRange.startLine + idx}: ${l}`)
+          .join('\n')
+      : undefined;
+
+    if (!attachedContexts.some((c) => c.label === label)) {
+      setAttachedContexts((prev) => [
+        ...prev,
+        {
+          contextKind: 'selection',
+          relativePath: highlightRange.relativePath,
+          startLine: highlightRange.startLine,
+          endLine: highlightRange.endLine,
+          label,
+          snippet,
+        },
+      ]);
+    }
+    setShowContextMenu(false);
+  };
+
+  const attachGitDiff = async () => {
+    if (!activeFile) return;
+    const diff = await service.getGitDiff(project.localPath, activeFile.relativePath).catch(() => '');
+    const label = `diff:${activeFile.fileName}`;
+    setAttachedContexts((prev) => [
+      ...prev.filter((c) => c.label !== label),
+      {
+        contextKind: 'diff',
+        relativePath: activeFile.relativePath,
+        startLine: null,
+        endLine: null,
+        label,
+        snippet: diff || 'No uncommitted diff in active file.',
+      },
+    ]);
+    setShowContextMenu(false);
+  };
+
+  const parseMessageActions = (actionsJson: string): WorkspaceAction[] => {
+    try {
+      const parsed = JSON.parse(actionsJson);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const linkedLabel = activeSession?.linkedFile
+    ? `${activeSession.linkedFile.split('/').pop()}${
+        activeSession.linkedStartLine
+          ? ` · lines ${activeSession.linkedStartLine}–${
+              activeSession.linkedEndLine || activeSession.linkedStartLine
+            }`
+          : ''
+      }`
+    : activeFile
+    ? `${activeFile.fileName}${
+        highlightRange && highlightRange.relativePath === activeFile.relativePath
+          ? ` · lines ${highlightRange.startLine}–${highlightRange.endLine}`
+          : ''
+      }`
+    : null;
+
+  return (
+    <div className="flex flex-col h-full bg-app-surface text-white select-none">
+      {/* Header Row */}
+      <div className="px-4 py-3 border-b border-[#222938] flex items-center justify-between shrink-0 relative">
+        <span className="text-[11px] font-bold tracking-wider uppercase text-[#878fa1]">
+          AI PARTNER
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleNewChat()}
+            className="px-2.5 py-1 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#2b3548] text-xs font-medium text-[#d1d5db] hover:text-white cursor-pointer"
+          >
+            New chat
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowMoreMenu((prev) => !prev)}
+            aria-label="Partner options"
+            className="p-1.5 rounded-lg text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+        </div>
+
+        {showMoreMenu && (
+          <div className="absolute right-3 top-11 w-60 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-2 z-40 space-y-2 text-xs">
+            <div>
+              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+                Partner Persona
+              </p>
+              {(['teach', 'critical', 'peer'] as PartnerMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setPartnerMode(m);
+                    setShowMoreMenu(false);
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded-lg text-left capitalize cursor-pointer ${
+                    partnerMode === m
+                      ? 'bg-[#2a406c] text-white font-semibold'
+                      : 'text-[#d1d5db] hover:bg-[#252b3a]'
+                  }`}
+                >
+                  {m} mode
+                </button>
+              ))}
+            </div>
+
+            {sessions.length > 0 && (
+              <div className="border-t border-[#2b3245] pt-2">
+                <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+                  Recent Sessions
+                </p>
+                <div className="max-h-28 overflow-y-auto space-y-0.5">
+                  {sessions.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => void handleSelectSession(s)}
+                      className="w-full px-2.5 py-1 rounded text-left truncate text-[#d1d5db] hover:bg-[#252b3a] cursor-pointer"
+                    >
+                      {s.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-[#2b3245] pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onCollapsePanel();
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
+              >
+                Hide AI Partner panel
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Thread Header & Linked Citation */}
+      <div className="px-4 py-3 border-b border-[#222938]/70 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-white truncate">
+            {activeSession?.title || 'Codebase Walkthrough'}
+          </h3>
+          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-[#252b3a] text-[#598cf2] shrink-0">
+            {partnerMode}
+          </span>
+        </div>
+        {linkedLabel && (
+          <button
+            type="button"
+            onClick={() => {
+              const file = activeSession?.linkedFile || activeFile?.relativePath;
+              const start = activeSession?.linkedStartLine || highlightRange?.startLine || 1;
+              const end = activeSession?.linkedEndLine || highlightRange?.endLine || start;
+              if (file) onOpenAndHighlight(file, start, end);
+            }}
+            className="mt-1 text-xs text-[#878fa1] hover:text-[#598cf2] transition-colors text-left cursor-pointer"
+          >
+            {linkedLabel}
+          </button>
+        )}
+      </div>
+
+      {/* Conversation Message Stream */}
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 select-text">
+        {messages.length === 0 ? (
+          <div className="py-6 space-y-3 text-xs text-[#878fa1]">
+            <p className="text-[#d1d5db]">
+              Ask a question about functions, invariants, or callers in{' '}
+              <span className="text-white font-medium">{project.name}</span>.
+            </p>
+            <p>
+              Partner can open files, scroll to symbols, and highlight code blocks directly while preserving human-only commit &amp; PR authorship.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#878fa1]">You</p>
+                  {msg.contexts.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.contexts.map((c, idx) => (
+                        <span
+                          key={`${c.label}-${idx}`}
+                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#14171f] border border-[#2b3245] text-[#598cf2]"
+                        >
+                          {c.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-xs sm:text-sm text-white leading-relaxed whitespace-pre-wrap">
+                    {msg.content}
+                  </p>
+                </div>
+              );
+            }
+
+            const actions = parseMessageActions(msg.actionsJson);
+            return (
+              <div
+                key={msg.id}
+                className="rounded-xl bg-[#252b3a] border border-[#2b3548] p-3.5 space-y-2"
+              >
+                <p className="text-[11px] font-medium text-[#878fa1]">Partner</p>
+                <p className="text-xs sm:text-sm text-[#e5e7eb] leading-relaxed whitespace-pre-wrap">
+                  {msg.content}
+                </p>
+                {actions.length > 0 && (
+                  <div className="pt-1 flex flex-wrap gap-1.5">
+                    {actions.map((act, idx) => {
+                      const label =
+                        act.type === 'highlight_range'
+                          ? `${act.path.split('/').pop()}:${act.startLine}-${act.endLine}`
+                          : act.type === 'scroll_to_line'
+                          ? `${act.path.split('/').pop()}:${act.line}`
+                          : act.path.split('/').pop();
+                      return (
+                        <button
+                          key={`${act.path}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            if (act.type === 'highlight_range') {
+                              onOpenAndHighlight(act.path, act.startLine, act.endLine);
+                            } else if (act.type === 'scroll_to_line') {
+                              onOpenAndHighlight(act.path, act.line, act.line);
+                            } else {
+                              onOpenAndHighlight(act.path, 1, 1);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#2a406c] border border-[#2b3548] text-[11px] font-mono text-[#8ab4ff] cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        {chatError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-start gap-2 text-rose-300 text-xs"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+            <div className="space-y-1">
+              <p>{chatError}</p>
+              {!llmConfig && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="text-[#8ab4ff] underline cursor-pointer"
+                >
+                  Open Settings
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {audioError && (
+          <div
+            role="alert"
+            className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-800/60 text-amber-300 text-xs"
+          >
+            {audioError}
+          </div>
+        )}
+
+        <div ref={feedEndRef} />
+      </div>
+
+      {/* Composer + Voice Controls Footer (Matching Screenshot 2) */}
+      <div className="p-3.5 border-t border-[#222938] space-y-2.5 shrink-0 relative">
+        {/* + Context Picker Popover */}
+        {showContextMenu && (
+          <div className="absolute left-3.5 right-3.5 bottom-44 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-2 z-40 space-y-1 text-xs">
+            <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+              Attach Code Context
+            </p>
+            {activeFile && (
+              <button
+                type="button"
+                onClick={attachCurrentFile}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-[#598cf2]" />
+                <span className="truncate">Active file: {activeFile.relativePath}</span>
+              </button>
+            )}
+            {highlightRange && (
+              <button
+                type="button"
+                onClick={attachCurrentSelection}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>
+                  Selection: lines {highlightRange.startLine}–{highlightRange.endLine}
+                </span>
+              </button>
+            )}
+            {activeFile && (
+              <button
+                type="button"
+                onClick={() => void attachGitDiff()}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+              >
+                <GitCompare className="w-3.5 h-3.5 text-amber-400" />
+                <span>Uncommitted diff: {activeFile.fileName}</span>
+              </button>
+            )}
+            {symbolSuggestions.length > 0 && (
+              <div className="border-t border-[#2b3245] pt-1 mt-1">
+                <p className="px-2 py-0.5 text-[10px] text-[#878fa1]">Indexed symbols</p>
+                {symbolSuggestions.map((sym) => (
+                  <button
+                    key={sym.id}
+                    type="button"
+                    onClick={() => {
+                      const label = `sym:${sym.symbolName}`;
+                      if (!attachedContexts.some((c) => c.label === label)) {
+                        setAttachedContexts((prev) => [
+                          ...prev,
+                          {
+                            contextKind: 'symbol',
+                            relativePath: sym.relativePath,
+                            startLine: sym.startLine,
+                            endLine: sym.endLine,
+                            label,
+                          },
+                        ]);
+                      }
+                      setShowContextMenu(false);
+                    }}
+                    className="w-full px-2.5 py-1 rounded hover:bg-[#252b3a] text-left font-mono text-[11px] text-[#d1d5db] truncate cursor-pointer"
+                  >
+                    {sym.symbolName} ({sym.relativePath}:{sym.startLine})
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Attached Context Chips */}
+        {attachedContexts.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {attachedContexts.map((ctx) => (
+              <span
+                key={ctx.label}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#14171f] border border-[#2b3548] text-[11px] font-mono text-[#8ab4ff]"
+              >
+                <span>{ctx.label}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttachedContexts((prev) => prev.filter((c) => c.label !== ctx.label))
+                  }
+                  aria-label={`Remove context ${ctx.label}`}
+                  className="text-[#878fa1] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Input Box */}
+        <form
+          onSubmit={(e) => void handleSend(e)}
+          className="rounded-xl bg-[#14171f] border border-[#2b3548] p-2.5 space-y-2 focus-within:border-[#598cf2]"
+        >
+          <textarea
+            rows={2}
+            value={promptInput}
+            onChange={(e) => setPromptInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+            placeholder="Ask about code or an issue..."
+            disabled={isSending}
+            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-[#6b7280] resize-none focus:outline-none"
+          />
+
+          <div className="flex items-center justify-between pt-1">
+            <button
+              type="button"
+              onClick={() => void handleOpenContextMenu()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-[#d1d5db] cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Context</span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={isSending || !promptInput.trim()}
+              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {isSending ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Thinking</span>
+                </>
+              ) : (
+                <>
+                  <span>Send</span>
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {/* Voice Partner Selector + Mic + Audio Settings Row */}
+        <div className="flex items-center gap-2 relative">
+          <div className="relative flex-1">
+            <select
+              aria-label="Voice Partner mode"
+              value={voiceMode}
+              onChange={(e) => setVoiceMode(e.target.value as any)}
+              className="w-full pl-3 pr-8 py-2 rounded-xl bg-[#14171f] border border-[#2b3548] text-xs font-medium text-white appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
+            >
+              <option value="guidance">Voice Partner · Guidance</option>
+              <option value="push-to-talk">Voice Partner · Push-to-talk</option>
+              <option value="text-only">Voice Partner · Text only</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#878fa1] absolute right-2.5 top-2.5 pointer-events-none" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleToggleMic()}
+            aria-label={isListening ? 'Stop microphone' : 'Start microphone'}
+            title={isListening ? 'Stop listening' : 'Speak with microphone'}
+            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+              isListening
+                ? 'bg-rose-950/60 border-rose-500 text-rose-400 animate-pulse'
+                : 'bg-[#14171f] border-[#2b3548] text-[#d1d5db] hover:text-white hover:border-[#598cf2]'
+            }`}
+          >
+            {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleOpenAudioDevices()}
+            aria-label="Audio settings"
+            title="Audio devices & voice settings"
+            className="p-2 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] hover:text-white cursor-pointer"
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+
+          {showAudioMenu && (
+            <div className="absolute right-0 bottom-11 w-64 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-3 z-40 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-white">
+                <Volume2 className="w-3.5 h-3.5 text-[#598cf2]" />
+                <span>Audio Input Devices</span>
+              </div>
+              {audioDevices.length === 0 ? (
+                <p className="text-[#878fa1]">
+                  Default system microphone (grant browser/OS audio permission to list devices).
+                </p>
+              ) : (
+                <ul className="space-y-1 text-[#d1d5db]">
+                  {audioDevices.map((d, i) => (
+                    <li key={d.deviceId || i} className="truncate font-mono text-[11px]">
+                      · {d.label || `Microphone ${i + 1}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Active Model & Voice Status Caption */}
+        <div className="text-[11px] text-[#878fa1] flex items-center justify-between pt-0.5">
+          {llmConfig ? (
+            <span className="truncate">
+              {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
+              {voiceMode === 'text-only' ? 'Text mode' : 'Voice guidance'}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="text-[#598cf2] hover:underline cursor-pointer"
+            >
+              No LLM configured · Configure in Settings
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
