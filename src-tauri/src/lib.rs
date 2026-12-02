@@ -2,11 +2,13 @@ pub mod db;
 pub mod indexer;
 pub mod projects;
 pub mod pty;
+pub mod vault;
 
 use db::{
-    ActivityRecord, ChatContextItem, ChatMessageRecord, ChatSessionRecord,
+    ActivityRecord, AppPreferencesRecord, ChatContextItem, ChatMessageRecord, ChatSessionRecord,
     ContributionProfileRecord, Database, GitAccountRecord, IndexedSymbolRecord, LlmProviderRecord,
-    OpenTabRecord, ProjectRecord, SymbolEdgeRecord, TestRunRecord, WorkspaceLayoutRecord,
+    LocalDataStatsRecord, OpenTabRecord, ProjectRecord, SymbolEdgeRecord, TestRunRecord,
+    WorkspaceLayoutRecord,
 };
 use indexer::{
     get_symbol_references_impl, index_project_impl, query_indexed_symbols_impl, IndexSummary,
@@ -20,6 +22,7 @@ use projects::{
 };
 use pty::{PtyManager, PtySpawnInfo};
 use tauri::{AppHandle, Manager, State};
+use vault::SecretVault;
 
 #[tauri::command]
 fn get_home_dir() -> String {
@@ -400,6 +403,75 @@ fn pty_kill(pty: State<'_, PtyManager>, session_id: String) -> Result<(), String
     pty.kill(&session_id)
 }
 
+#[tauri::command]
+fn save_secret(
+    vault: State<'_, SecretVault>,
+    secret_ref: String,
+    value: String,
+) -> Result<(), String> {
+    vault.save_secret(&secret_ref, &value)
+}
+
+#[tauri::command]
+fn get_secret(
+    vault: State<'_, SecretVault>,
+    secret_ref: String,
+) -> Result<Option<String>, String> {
+    vault.get_secret(&secret_ref)
+}
+
+#[tauri::command]
+fn delete_secret(vault: State<'_, SecretVault>, secret_ref: String) -> Result<(), String> {
+    vault.delete_secret(&secret_ref)
+}
+
+#[tauri::command]
+fn delete_git_account(
+    db: State<'_, Database>,
+    vault: State<'_, SecretVault>,
+    account_id: String,
+) -> Result<(), String> {
+    if let Some(secret_ref) = db.delete_git_account(&account_id)? {
+        let _ = vault.delete_secret(&secret_ref);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_llm_provider(
+    db: State<'_, Database>,
+    vault: State<'_, SecretVault>,
+    provider_id: String,
+) -> Result<(), String> {
+    if let Some(secret_ref) = db.delete_llm_provider(&provider_id)? {
+        let _ = vault.delete_secret(&secret_ref);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_app_preferences(db: State<'_, Database>) -> Result<AppPreferencesRecord, String> {
+    db.get_app_preferences()
+}
+
+#[tauri::command]
+fn save_app_preferences(
+    db: State<'_, Database>,
+    prefs: AppPreferencesRecord,
+) -> Result<AppPreferencesRecord, String> {
+    db.save_app_preferences(prefs)
+}
+
+#[tauri::command]
+fn get_local_data_stats(db: State<'_, Database>) -> Result<LocalDataStatsRecord, String> {
+    db.get_local_data_stats()
+}
+
+#[tauri::command]
+fn clear_local_history(db: State<'_, Database>) -> Result<(), String> {
+    db.clear_local_history()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -412,8 +484,10 @@ pub fn run() {
                 .map_err(|e| format!("Failed to locate app data dir: {e}"))?;
             let db_path = data_dir.join("bankai.db");
             let db = Database::open(&db_path)?;
+            let secret_vault = SecretVault::open(&data_dir)?;
             app.manage(db);
             app.manage(PtyManager::default());
+            app.manage(secret_vault);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -456,6 +530,15 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_kill,
+            save_secret,
+            get_secret,
+            delete_secret,
+            delete_git_account,
+            delete_llm_provider,
+            get_app_preferences,
+            save_app_preferences,
+            get_local_data_stats,
+            clear_local_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
