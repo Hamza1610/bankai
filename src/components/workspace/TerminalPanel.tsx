@@ -28,6 +28,7 @@ interface TerminalPanelProps {
   isCollapsed: boolean;
   outputLogs: OutputLogEntry[];
   problems: WorkspaceProblem[];
+  fontSizePx?: number;
   pendingCommand?: { command: string; seq: number } | null;
   clearSeq?: number;
   newTerminalSeq?: number;
@@ -42,6 +43,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   isCollapsed,
   outputLogs,
   problems,
+  fontSizePx = 13,
   pendingCommand,
   clearSeq = 0,
   newTerminalSeq = 0,
@@ -81,7 +83,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
           cursor: '#598cf2',
         },
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 13,
+        fontSize: fontSizePx,
         cursorBlink: true,
       });
       fit = new FitAddon();
