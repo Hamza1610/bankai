@@ -1,0 +1,298 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
+import type {
+  ActivityEventType,
+  ActivityRecord,
+  ActivityTone,
+  ChatContextItem,
+  ChatMessageRecord,
+  ChatSessionRecord,
+  ContributionProfileRecord,
+  FileTreeNode,
+  GitAccountRecord,
+  GitStatusEntry,
+  IndexedSymbolRecord,
+  IndexSummary,
+  LlmProviderRecord,
+  OpenTabRecord,
+  PartnerMode,
+  ProjectRecord,
+  PtySpawnInfo,
+  SearchMatch,
+  SymbolEdgeRecord,
+  WorkspaceLayoutRecord,
+} from './types';
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function ensureTauri(): void {
+  if (!isTauriRuntime()) {
+    throw new Error(
+      'Bankai desktop backend is not active. Launch via "npm run tauri dev" to access SQLite, local filesystem, and PTY terminal.'
+    );
+  }
+}
+
+export async function pickLocalDirectory(title: string = 'Open Repository Folder'): Promise<string | null> {
+  ensureTauri();
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (typeof selected === 'string') {
+    return selected;
+  }
+  return null;
+}
+
+export const backendApi = {
+  listRecentProjects(): Promise<ProjectRecord[]> {
+    ensureTauri();
+    return invoke('list_recent_projects');
+  },
+
+  setActiveProject(projectId: string): Promise<ProjectRecord> {
+    ensureTauri();
+    return invoke('set_active_project', { projectId });
+  },
+
+  removeProject(projectId: string): Promise<void> {
+    ensureTauri();
+    return invoke('remove_project', { projectId });
+  },
+
+  openLocalProject(localPath: string): Promise<ProjectRecord> {
+    ensureTauri();
+    return invoke('open_local_project', { localPath });
+  },
+
+  cloneRepository(
+    remoteUrl: string,
+    destinationDir: string,
+    branch?: string
+  ): Promise<ProjectRecord> {
+    ensureTauri();
+    return invoke('clone_repository', {
+      remoteUrl,
+      destinationDir,
+      branch: branch || null,
+    });
+  },
+
+  listRecentActivities(limit: number = 20): Promise<ActivityRecord[]> {
+    ensureTauri();
+    return invoke('list_recent_activities', { limit });
+  },
+
+  recordActivity(
+    projectId: string | null,
+    eventType: ActivityEventType,
+    title: string,
+    subtitle: string | null,
+    tone: ActivityTone = 'neutral'
+  ): Promise<ActivityRecord> {
+    ensureTauri();
+    return invoke('record_activity', { projectId, eventType, title, subtitle, tone });
+  },
+
+  getContributionProfile(projectId: string): Promise<ContributionProfileRecord | null> {
+    ensureTauri();
+    return invoke('get_contribution_profile', { projectId });
+  },
+
+  readProjectTree(localPath: string, maxDepth: number = 5): Promise<FileTreeNode[]> {
+    ensureTauri();
+    return invoke('read_project_tree', { localPath, maxDepth });
+  },
+
+  readWorkspaceFile(projectRoot: string, relativePath: string): Promise<string> {
+    ensureTauri();
+    return invoke('read_workspace_file', { projectRoot, relativePath });
+  },
+
+  writeWorkspaceFile(projectRoot: string, relativePath: string, content: string): Promise<void> {
+    ensureTauri();
+    return invoke('write_workspace_file', { projectRoot, relativePath, content });
+  },
+
+  searchWorkspaceText(
+    projectRoot: string,
+    query: string,
+    maxResults: number = 100
+  ): Promise<SearchMatch[]> {
+    ensureTauri();
+    return invoke('search_workspace_text', { projectRoot, query, maxResults });
+  },
+
+  gitWorkspaceStatus(projectRoot: string): Promise<GitStatusEntry[]> {
+    ensureTauri();
+    return invoke('git_workspace_status', { projectRoot });
+  },
+
+  gitFileDiff(projectRoot: string, relativePath: string): Promise<string> {
+    ensureTauri();
+    return invoke('git_file_diff', { projectRoot, relativePath });
+  },
+
+  indexProject(projectId: string, projectRoot: string): Promise<IndexSummary> {
+    ensureTauri();
+    return invoke('index_project', { projectId, projectRoot });
+  },
+
+  queryIndexedSymbols(
+    projectId: string,
+    query: string,
+    limit: number = 50
+  ): Promise<IndexedSymbolRecord[]> {
+    ensureTauri();
+    return invoke('query_indexed_symbols', { projectId, query, limit });
+  },
+
+  getSymbolReferences(projectId: string, symbolName: string): Promise<SymbolEdgeRecord[]> {
+    ensureTauri();
+    return invoke('get_symbol_references', { projectId, symbolName });
+  },
+
+  saveWorkspaceLayout(layout: WorkspaceLayoutRecord): Promise<void> {
+    ensureTauri();
+    return invoke('save_workspace_layout', { layout });
+  },
+
+  getWorkspaceLayout(projectId: string): Promise<WorkspaceLayoutRecord | null> {
+    ensureTauri();
+    return invoke('get_workspace_layout', { projectId });
+  },
+
+  upsertOpenTab(
+    projectId: string,
+    relativePath: string,
+    isActive: boolean,
+    cursorLine: number = 1,
+    cursorCol: number = 1,
+    scrollTop: number = 0
+  ): Promise<OpenTabRecord[]> {
+    ensureTauri();
+    return invoke('upsert_open_tab', {
+      projectId,
+      relativePath,
+      isActive,
+      cursorLine,
+      cursorCol,
+      scrollTop,
+    });
+  },
+
+  closeOpenTab(projectId: string, relativePath: string): Promise<OpenTabRecord[]> {
+    ensureTauri();
+    return invoke('close_open_tab', { projectId, relativePath });
+  },
+
+  listOpenTabs(projectId: string): Promise<OpenTabRecord[]> {
+    ensureTauri();
+    return invoke('list_open_tabs', { projectId });
+  },
+
+  createChatSession(
+    projectId: string,
+    title: string,
+    mode: PartnerMode,
+    linkedFile: string | null = null,
+    linkedStartLine: number | null = null,
+    linkedEndLine: number | null = null
+  ): Promise<ChatSessionRecord> {
+    ensureTauri();
+    return invoke('create_chat_session', {
+      projectId,
+      title,
+      mode,
+      linkedFile,
+      linkedStartLine,
+      linkedEndLine,
+    });
+  },
+
+  listChatSessions(projectId: string): Promise<ChatSessionRecord[]> {
+    ensureTauri();
+    return invoke('list_chat_sessions', { projectId });
+  },
+
+  appendChatMessage(
+    sessionId: string,
+    role: 'user' | 'partner',
+    personaMode: PartnerMode,
+    modelUsed: string | null,
+    content: string,
+    actionsJson: string,
+    contexts: ChatContextItem[]
+  ): Promise<ChatMessageRecord> {
+    ensureTauri();
+    return invoke('append_chat_message', {
+      sessionId,
+      role,
+      personaMode,
+      modelUsed,
+      content,
+      actionsJson,
+      contexts,
+    });
+  },
+
+  listChatMessages(sessionId: string): Promise<ChatMessageRecord[]> {
+    ensureTauri();
+    return invoke('list_chat_messages', { sessionId });
+  },
+
+  ptySpawn(cwd: string, cols: number, rows: number): Promise<PtySpawnInfo> {
+    ensureTauri();
+    return invoke('pty_spawn', { cwd, cols, rows });
+  },
+
+  ptyWrite(sessionId: string, data: string): Promise<void> {
+    ensureTauri();
+    return invoke('pty_write', { sessionId, data });
+  },
+
+  ptyResize(sessionId: string, cols: number, rows: number): Promise<void> {
+    ensureTauri();
+    return invoke('pty_resize', { sessionId, cols, rows });
+  },
+
+  ptyKill(sessionId: string): Promise<void> {
+    ensureTauri();
+    return invoke('pty_kill', { sessionId });
+  },
+
+  onPtyData(sessionId: string, handler: (chunk: string) => void): Promise<UnlistenFn> {
+    ensureTauri();
+    return listen<string>(`pty://data/${sessionId}`, (event) => handler(event.payload));
+  },
+
+  onPtyExit(sessionId: string, handler: () => void): Promise<UnlistenFn> {
+    ensureTauri();
+    return listen(`pty://exit/${sessionId}`, () => handler());
+  },
+
+  saveGitAccount(account: GitAccountRecord): Promise<GitAccountRecord> {
+    ensureTauri();
+    return invoke('save_git_account', { account });
+  },
+
+  listGitAccounts(): Promise<GitAccountRecord[]> {
+    ensureTauri();
+    return invoke('list_git_accounts');
+  },
+
+  saveLlmProvider(provider: LlmProviderRecord): Promise<LlmProviderRecord> {
+    ensureTauri();
+    return invoke('save_llm_provider', { provider });
+  },
+
+  listLlmProviders(): Promise<LlmProviderRecord[]> {
+    ensureTauri();
+    return invoke('list_llm_providers');
+  },
+};

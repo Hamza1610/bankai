@@ -1,0 +1,187 @@
+export type ProjectProvider = 'github' | 'gitlab' | 'forgejo' | 'local';
+export type ProjectStatus = 'ready' | 'missing' | 'cloning' | 'error';
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  localPath: string;
+  remoteUrl: string | null;
+  provider: ProjectProvider | null;
+  isGitRepo: boolean;
+  activeBranch: string | null;
+  status: ProjectStatus;
+  isActive: boolean;
+  astSymbolCount: number;
+  lastOpenedAt: number;
+  createdAt: number;
+}
+
+export type ActivityEventType =
+  | 'project_cloned'
+  | 'project_opened'
+  | 'indexed'
+  | 'tests_run'
+  | 'git_connected'
+  | 'ai_connected'
+  | 'commit_reviewed';
+
+export type ActivityTone = 'neutral' | 'success' | 'warning' | 'error';
+
+export interface ActivityRecord {
+  id: string;
+  projectId: string | null;
+  eventType: ActivityEventType;
+  title: string;
+  subtitle: string | null;
+  tone: ActivityTone;
+  createdAt: number;
+}
+
+export interface ContributionProfileRecord {
+  id: string;
+  projectId: string;
+  policyTier: 'strict' | 'standard' | 'permissive';
+  allowAiCommitText: boolean;
+  allowAiPrText: boolean;
+  sourcePath: string | null;
+  rulesJson: string;
+  updatedAt: number;
+}
+
+export interface FileTreeNode {
+  name: string;
+  relativePath: string;
+  isDir: boolean;
+  children: FileTreeNode[];
+}
+
+export interface SearchMatch {
+  relativePath: string;
+  lineNumber: number;
+  lineText: string;
+}
+
+export interface GitStatusEntry {
+  status: string;
+  relativePath: string;
+}
+
+export interface IndexSummary {
+  projectId: string;
+  filesScanned: number;
+  filesUpdated: number;
+  totalSymbols: number;
+  totalEdges: number;
+  durationMs: number;
+}
+
+export interface IndexedSymbolRecord {
+  id: string;
+  projectId: string;
+  fileId: string;
+  relativePath: string;
+  symbolName: string;
+  kind: 'function' | 'method' | 'struct' | 'class' | 'enum' | 'interface' | 'module' | 'const';
+  signature: string | null;
+  startLine: number;
+  endLine: number;
+}
+
+export interface SymbolEdgeRecord {
+  id: string;
+  projectId: string;
+  relativePath: string;
+  targetSymbolName: string;
+  edgeKind: 'call' | 'import' | 'implement' | 'type_ref';
+  lineNumber: number;
+}
+
+export interface WorkspaceLayoutRecord {
+  projectId: string;
+  activeSidebarTab: string;
+  sidebarOpen: boolean;
+  aiPanelOpen: boolean;
+  bottomPanelOpen: boolean;
+  activeBottomTab: string;
+  activeChatSessionId: string | null;
+  updatedAt: number;
+}
+
+export interface OpenTabRecord {
+  id: string;
+  projectId: string;
+  relativePath: string;
+  isActive: boolean;
+  cursorLine: number;
+  cursorCol: number;
+  scrollTop: number;
+  sortOrder: number;
+}
+
+export type PartnerMode = 'teach' | 'critical' | 'peer';
+
+export interface ChatSessionRecord {
+  id: string;
+  projectId: string;
+  title: string;
+  mode: PartnerMode;
+  linkedFile: string | null;
+  linkedStartLine: number | null;
+  linkedEndLine: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ChatContextItem {
+  id?: string;
+  contextKind: 'file' | 'selection' | 'symbol' | 'diff' | 'issue';
+  relativePath: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  label: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'partner';
+  personaMode: PartnerMode;
+  modelUsed: string | null;
+  content: string;
+  actionsJson: string;
+  contexts: ChatContextItem[];
+  createdAt: number;
+}
+
+export interface PtySpawnInfo {
+  sessionId: string;
+  shell: string;
+}
+
+export interface GitAccountRecord {
+  id: string;
+  provider: 'github' | 'gitlab' | 'forgejo';
+  instanceUrl: string;
+  username: string;
+  displayName: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  authMethod: 'pat' | 'oauth';
+  scopesJson: string;
+  secretRef: string;
+  isDefault: boolean;
+  connectedAt: number;
+}
+
+export interface LlmProviderRecord {
+  id: string;
+  provider: 'anthropic' | 'openai' | 'ollama' | 'custom';
+  endpointUrl: string;
+  selectedModel: string;
+  explanationModel: string;
+  voicePartnerMode: string;
+  voiceSupported: boolean;
+  secretRef: string | null;
+  isDefault: boolean;
+  lastVerifiedAt: number;
+}
