@@ -12,12 +12,29 @@ use indexer::{
     get_symbol_references_impl, index_project_impl, query_indexed_symbols_impl, IndexSummary,
 };
 use projects::{
-    clone_repository_impl, git_file_diff_impl, git_workspace_status_impl, open_local_project_impl,
+    clone_repository_impl, detect_git_environment_impl, get_home_dir_impl, git_file_diff_impl,
+    git_workspace_status_impl, list_filesystem_directory_impl, open_local_project_impl,
     read_project_tree_impl, read_workspace_file_impl, search_workspace_text_impl,
-    write_workspace_file_impl, FileTreeNode, GitStatusEntry, SearchMatch,
+    write_workspace_file_impl, DirectoryListing, FileTreeNode, GitEnvironmentInfo, GitStatusEntry,
+    SearchMatch,
 };
 use pty::{PtyManager, PtySpawnInfo};
 use tauri::{AppHandle, Manager, State};
+
+#[tauri::command]
+fn get_home_dir() -> String {
+    get_home_dir_impl()
+}
+
+#[tauri::command]
+fn list_filesystem_directory(path: Option<String>) -> Result<DirectoryListing, String> {
+    list_filesystem_directory_impl(path.as_deref())
+}
+
+#[tauri::command]
+fn detect_git_environment(db: State<'_, Database>) -> GitEnvironmentInfo {
+    detect_git_environment_impl(&db)
+}
 
 #[tauri::command]
 fn list_recent_projects(db: State<'_, Database>) -> Result<Vec<ProjectRecord>, String> {
@@ -35,18 +52,36 @@ fn remove_project(db: State<'_, Database>, project_id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-fn open_local_project(db: State<'_, Database>, local_path: String) -> Result<ProjectRecord, String> {
-    open_local_project_impl(&db, &local_path)
+async fn open_local_project(
+    db: State<'_, Database>,
+    local_path: String,
+) -> Result<ProjectRecord, String> {
+    let db_clone = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || open_local_project_impl(&db_clone, &local_path))
+        .await
+        .map_err(|e| format!("Task join error opening project: {e}"))?
 }
 
 #[tauri::command]
-fn clone_repository(
+async fn clone_repository(
     db: State<'_, Database>,
     remote_url: String,
     destination_dir: String,
     branch: Option<String>,
+    provider_hint: Option<String>,
 ) -> Result<ProjectRecord, String> {
-    clone_repository_impl(&db, &remote_url, &destination_dir, branch.as_deref())
+    let db_clone = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        clone_repository_impl(
+            &db_clone,
+            &remote_url,
+            &destination_dir,
+            branch.as_deref(),
+            provider_hint.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error cloning repository: {e}"))?
 }
 
 #[tauri::command]
@@ -110,11 +145,15 @@ fn list_llm_providers(db: State<'_, Database>) -> Result<Vec<LlmProviderRecord>,
 }
 
 #[tauri::command]
-fn read_project_tree(
+async fn read_project_tree(
     local_path: String,
     max_depth: Option<usize>,
 ) -> Result<Vec<FileTreeNode>, String> {
-    read_project_tree_impl(&local_path, max_depth.unwrap_or(5))
+    tauri::async_runtime::spawn_blocking(move || {
+        read_project_tree_impl(&local_path, max_depth.unwrap_or(5))
+    })
+    .await
+    .map_err(|e| format!("Task join error reading project tree: {e}"))?
 }
 
 #[tauri::command]
@@ -132,31 +171,44 @@ fn write_workspace_file(
 }
 
 #[tauri::command]
-fn search_workspace_text(
+async fn search_workspace_text(
     project_root: String,
     query: String,
     max_results: Option<usize>,
 ) -> Result<Vec<SearchMatch>, String> {
-    search_workspace_text_impl(&project_root, &query, max_results.unwrap_or(100))
+    tauri::async_runtime::spawn_blocking(move || {
+        search_workspace_text_impl(&project_root, &query, max_results.unwrap_or(100))
+    })
+    .await
+    .map_err(|e| format!("Task join error searching workspace: {e}"))?
 }
 
 #[tauri::command]
-fn git_workspace_status(project_root: String) -> Result<Vec<GitStatusEntry>, String> {
-    git_workspace_status_impl(&project_root)
+async fn git_workspace_status(project_root: String) -> Result<Vec<GitStatusEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_workspace_status_impl(&project_root))
+        .await
+        .map_err(|e| format!("Task join error checking git status: {e}"))?
 }
 
 #[tauri::command]
-fn git_file_diff(project_root: String, relative_path: String) -> Result<String, String> {
-    git_file_diff_impl(&project_root, &relative_path)
+async fn git_file_diff(project_root: String, relative_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_file_diff_impl(&project_root, &relative_path))
+        .await
+        .map_err(|e| format!("Task join error reading git diff: {e}"))?
 }
 
 #[tauri::command]
-fn index_project(
+async fn index_project(
     db: State<'_, Database>,
     project_id: String,
     project_root: String,
 ) -> Result<IndexSummary, String> {
-    index_project_impl(&db, &project_id, &project_root)
+    let db_clone = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        index_project_impl(&db_clone, &project_id, &project_root)
+    })
+    .await
+    .map_err(|e| format!("Task join error indexing project: {e}"))?
 }
 
 #[tauri::command]
@@ -365,6 +417,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_home_dir,
+            list_filesystem_directory,
+            detect_git_environment,
             list_recent_projects,
             set_active_project,
             remove_project,

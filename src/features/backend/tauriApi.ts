@@ -9,8 +9,10 @@ import type {
   ChatMessageRecord,
   ChatSessionRecord,
   ContributionProfileRecord,
+  DirectoryListing,
   FileTreeNode,
   GitAccountRecord,
+  GitEnvironmentInfo,
   GitStatusEntry,
   IndexedSymbolRecord,
   IndexSummary,
@@ -36,12 +38,17 @@ function ensureTauri(): void {
   }
 }
 
-export async function pickLocalDirectory(title: string = 'Open Repository Folder'): Promise<string | null> {
+export async function pickLocalDirectory(
+  title: string = 'Open Repository Folder',
+  defaultPath?: string
+): Promise<string | null> {
   ensureTauri();
+  const resolvedDefault = defaultPath || (await invoke<string>('get_home_dir'));
   const selected = await open({
     directory: true,
     multiple: false,
     title,
+    defaultPath: resolvedDefault,
   });
   if (typeof selected === 'string') {
     return selected;
@@ -50,6 +57,21 @@ export async function pickLocalDirectory(title: string = 'Open Repository Folder
 }
 
 export const backendApi = {
+  getHomeDir(): Promise<string> {
+    ensureTauri();
+    return invoke('get_home_dir');
+  },
+
+  listFilesystemDirectory(path?: string): Promise<DirectoryListing> {
+    ensureTauri();
+    return invoke('list_filesystem_directory', { path: path || null });
+  },
+
+  detectGitEnvironment(): Promise<GitEnvironmentInfo> {
+    ensureTauri();
+    return invoke('detect_git_environment');
+  },
+
   listRecentProjects(): Promise<ProjectRecord[]> {
     ensureTauri();
     return invoke('list_recent_projects');
@@ -73,13 +95,15 @@ export const backendApi = {
   cloneRepository(
     remoteUrl: string,
     destinationDir: string,
-    branch?: string
+    branch?: string,
+    providerHint?: string
   ): Promise<ProjectRecord> {
     ensureTauri();
     return invoke('clone_repository', {
       remoteUrl,
       destinationDir,
       branch: branch || null,
+      providerHint: providerHint || null,
     });
   },
 

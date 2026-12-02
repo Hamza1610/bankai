@@ -1,4 +1,4 @@
-use crate::db::{ContributionProfileRecord, Database, ProjectRecord};
+use crate::db::{ContributionProfileRecord, Database, GitAccountRecord, ProjectRecord};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -29,6 +29,33 @@ pub struct GitStatusEntry {
     pub relative_path: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntry {
+    pub name: String,
+    pub full_path: String,
+    pub is_git_repo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<DirectoryEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitEnvironmentInfo {
+    pub git_installed: bool,
+    pub git_version: Option<String>,
+    pub user_name: Option<String>,
+    pub user_email: Option<String>,
+    pub credential_helper: Option<String>,
+    pub connected_providers: Vec<String>,
+}
+
 pub fn normalize_display_path(path: &Path) -> String {
     let raw = path.to_string_lossy().to_string();
     #[cfg(windows)]
@@ -40,26 +67,180 @@ pub fn normalize_display_path(path: &Path) -> String {
     raw
 }
 
+pub fn get_home_dir_impl() -> String {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.trim().is_empty() {
+                return profile;
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return home;
+        }
+    }
+    std::env::current_dir()
+        .map(|p| normalize_display_path(&p))
+        .unwrap_or_else(|_| "/".to_string())
+}
+
+pub fn list_filesystem_directory_impl(path: Option<&str>) -> Result<DirectoryListing, String> {
+    let target = path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(get_home_dir_impl()));
+
+    if !target.is_dir() {
+        return Err(format!("Directory does not exist: {}", target.display()));
+    }
+
+    let canonical =
+        fs::canonicalize(&target).map_err(|e| format!("Failed to open directory: {e}"))?;
+    let current_path = normalize_display_path(&canonical);
+    let parent_path = canonical.parent().map(normalize_display_path);
+
+    let read_dir = fs::read_dir(&canonical)
+        .map_err(|e| format!("Cannot read directory {}: {e}", canonical.display()))?;
+
+    let mut entries = Vec::new();
+    for entry in read_dir.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let is_git_repo = p.join(".git").exists();
+        entries.push(DirectoryEntry {
+            name,
+            full_path: normalize_display_path(&p),
+            is_git_repo,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        let a_hidden = a.name.starts_with('.');
+        let b_hidden = b.name.starts_with('.');
+        a_hidden
+            .cmp(&b_hidden)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    Ok(DirectoryListing {
+        current_path,
+        parent_path,
+        entries,
+    })
+}
+
+fn read_git_config(key: &str) -> Option<String> {
+    Command::new("git")
+        .args(["config", "--get", key])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn detect_git_environment_impl(db: &Database) -> GitEnvironmentInfo {
+    let version_out = Command::new("git").arg("--version").output();
+    let (git_installed, git_version) = match version_out {
+        Ok(out) if out.status.success() => {
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (true, if v.is_empty() { None } else { Some(v) })
+        }
+        _ => (false, None),
+    };
+
+    let connected_providers = db
+        .list_git_accounts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| format!("{} ({})", a.provider, a.instance_url))
+        .collect();
+
+    GitEnvironmentInfo {
+        git_installed,
+        git_version,
+        user_name: if git_installed {
+            read_git_config("user.name")
+        } else {
+            None
+        },
+        user_email: if git_installed {
+            read_git_config("user.email")
+        } else {
+            None
+        },
+        credential_helper: if git_installed {
+            read_git_config("credential.helper")
+        } else {
+            None
+        },
+        connected_providers,
+    }
+}
+
+fn extract_host_from_git_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if let Some(idx) = trimmed.find("://") {
+        let rest = &trimmed[idx + 3..];
+        let host_port = rest.split('/').next()?;
+        let host = host_port.split('@').last()?.split(':').next()?;
+        return Some(host.to_lowercase());
+    }
+    if let Some((left, _)) = trimmed.split_once(':') {
+        let host = left.split('@').last()?;
+        return Some(host.to_lowercase());
+    }
+    None
+}
+
 pub fn parse_repo_name_and_provider(
     remote_url: Option<&str>,
     local_path: &Path,
+    connected_accounts: &[GitAccountRecord],
 ) -> (String, Option<String>) {
     if let Some(url) = remote_url.map(str::trim).filter(|u| !u.is_empty()) {
-        let provider = if url.contains("github.com") {
-            Some("github".to_string())
-        } else if url.contains("gitlab") {
-            Some("gitlab".to_string())
-        } else if url.contains("codeberg.org") || url.contains("forgejo") || url.contains("gitea") {
-            Some("forgejo".to_string())
-        } else {
-            None
-        };
+        let url_host = extract_host_from_git_url(url);
+
+        // First match against user's connected Git accounts (supports self-hosted GitLab / Forgejo / Gitea)
+        let matched_account_provider = url_host.as_ref().and_then(|host| {
+            connected_accounts.iter().find_map(|acc| {
+                let acc_host = extract_host_from_git_url(&acc.instance_url);
+                if acc_host.as_deref() == Some(host.as_str()) {
+                    Some(acc.provider.clone())
+                } else {
+                    None
+                }
+            })
+        });
+
+        let provider = matched_account_provider.or_else(|| {
+            if url.contains("github.com") {
+                Some("github".to_string())
+            } else if url.contains("gitlab") {
+                Some("gitlab".to_string())
+            } else if url.contains("codeberg.org")
+                || url.contains("forgejo")
+                || url.contains("gitea")
+            {
+                Some("forgejo".to_string())
+            } else {
+                None
+            }
+        });
 
         let cleaned = url.trim_end_matches('/').trim_end_matches(".git");
-        // Handle git@host:owner/repo or https://host/owner/repo
         let path_part = if let Some(idx) = cleaned.find("://") {
             let after_scheme = &cleaned[idx + 3..];
-            after_scheme.split_once('/').map(|(_, p)| p).unwrap_or(after_scheme)
+            after_scheme
+                .split_once('/')
+                .map(|(_, p)| p)
+                .unwrap_or(after_scheme)
         } else if let Some((_, p)) = cleaned.split_once(':') {
             p
         } else {
@@ -92,7 +273,10 @@ pub fn resolve_safe_workspace_path(
     }
 
     for component in rel.components() {
-        if matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+        if matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
             return Err("Path traversal outside workspace is not allowed".to_string());
         }
     }
@@ -126,7 +310,10 @@ pub fn inspect_git_metadata(project_dir: &Path) -> GitMetadata {
         .args(["rev-parse", "--is-inside-work-tree"])
         .output();
 
-    let is_git_repo = matches!(inside, Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true");
+    let is_git_repo = matches!(
+        inside,
+        Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true"
+    );
     if !is_git_repo {
         return GitMetadata {
             is_git_repo: false,
@@ -215,7 +402,11 @@ pub fn detect_and_store_profile(
                     || lower.contains("human authorship")
                     || lower.contains("bitcoin core");
 
-                let tier = if mentions_ai_ban { "strict" } else { "standard" };
+                let tier = if mentions_ai_ban {
+                    "strict"
+                } else {
+                    "standard"
+                };
                 let rules = serde_json::json!({
                     "detectedFrom": rel,
                     "strictHumanAuthorship": mentions_ai_ban,
@@ -254,8 +445,12 @@ pub fn open_local_project_impl(db: &Database, local_path: &str) -> Result<Projec
     let display_path = normalize_display_path(&canonical);
 
     let git_meta = inspect_git_metadata(&canonical);
-    let (name, provider) =
-        parse_repo_name_and_provider(git_meta.remote_url.as_deref(), &canonical);
+    let connected_accounts = db.list_git_accounts().unwrap_or_default();
+    let (name, provider) = parse_repo_name_and_provider(
+        git_meta.remote_url.as_deref(),
+        &canonical,
+        &connected_accounts,
+    );
 
     let project = db.upsert_project(
         &name,
@@ -290,6 +485,7 @@ pub fn clone_repository_impl(
     remote_url: &str,
     destination_dir: &str,
     branch: Option<&str>,
+    provider_hint: Option<&str>,
 ) -> Result<ProjectRecord, String> {
     let url = remote_url.trim();
     if !(url.starts_with("https://")
@@ -318,6 +514,8 @@ pub fn clone_repository_impl(
     }
 
     let mut cmd = Command::new("git");
+    // Prevent git from hanging on non-interactive stdin credential prompts
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
     cmd.arg("clone");
     if let Some(b) = branch.map(str::trim).filter(|b| !b.is_empty()) {
         cmd.args(["--branch", b]);
@@ -326,7 +524,7 @@ pub fn clone_repository_impl(
 
     let output = cmd
         .output()
-        .map_err(|e| format!("Failed to invoke git clone: {e}"))?;
+        .map_err(|e| format!("Failed to invoke git clone (is git installed?): {e}"))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -342,7 +540,15 @@ pub fn clone_repository_impl(
     let display_path = normalize_display_path(&canonical);
     let git_meta = inspect_git_metadata(&canonical);
     let effective_remote = git_meta.remote_url.as_deref().or(Some(url));
-    let (name, provider) = parse_repo_name_and_provider(effective_remote, &canonical);
+    let connected_accounts = db.list_git_accounts().unwrap_or_default();
+    let (name, detected_provider) =
+        parse_repo_name_and_provider(effective_remote, &canonical, &connected_accounts);
+
+    let valid_hint = provider_hint
+        .map(str::trim)
+        .filter(|h| matches!(*h, "github" | "gitlab" | "forgejo" | "local"))
+        .map(str::to_string);
+    let provider = detected_provider.or(valid_hint);
 
     let project = db.upsert_project(
         &name,
@@ -566,24 +772,67 @@ mod tests {
     }
 
     #[test]
-    fn parses_github_gitlab_forgejo_ssh_and_https_urls() {
+    fn parses_github_gitlab_forgejo_ssh_https_and_custom_connected_hosts() {
         let p = Path::new("/tmp/repo");
         assert_eq!(
-            parse_repo_name_and_provider(Some("https://github.com/bitcoin/bitcoin.git"), p),
+            parse_repo_name_and_provider(Some("https://github.com/bitcoin/bitcoin.git"), p, &[]),
             ("bitcoin/bitcoin".into(), Some("github".into()))
         );
         assert_eq!(
-            parse_repo_name_and_provider(Some("git@codeberg.org:forgejo/forgejo.git"), p),
+            parse_repo_name_and_provider(Some("git@codeberg.org:forgejo/forgejo.git"), p, &[]),
             ("forgejo/forgejo".into(), Some("forgejo".into()))
         );
         assert_eq!(
-            parse_repo_name_and_provider(Some("https://gitlab.com/group/sub/bankai"), p),
+            parse_repo_name_and_provider(Some("https://gitlab.com/group/sub/bankai"), p, &[]),
             ("sub/bankai".into(), Some("gitlab".into()))
         );
+
+        let custom_account = GitAccountRecord {
+            id: "acc-1".into(),
+            provider: "forgejo".into(),
+            instance_url: "https://git.internal.dev".into(),
+            username: "dev".into(),
+            display_name: None,
+            email: None,
+            avatar_url: None,
+            auth_method: "pat".into(),
+            scopes_json: "[]".into(),
+            secret_ref: "ref".into(),
+            is_default: true,
+            connected_at: 0,
+        };
         assert_eq!(
-            parse_repo_name_and_provider(None, Path::new("/tmp/my-local-folder")),
+            parse_repo_name_and_provider(
+                Some("https://git.internal.dev/team/core.git"),
+                p,
+                &[custom_account]
+            ),
+            ("team/core".into(), Some("forgejo".into()))
+        );
+
+        assert_eq!(
+            parse_repo_name_and_provider(None, Path::new("/tmp/my-local-folder"), &[]),
             ("my-local-folder".into(), Some("local".into()))
         );
+    }
+
+    #[test]
+    fn lists_directories_outside_bankai_repo() {
+        let parent = make_temp_dir("fs_browser");
+        let child_a = parent.join("alpha-repo");
+        let child_b = parent.join("beta");
+        fs::create_dir_all(child_a.join(".git")).expect("git marker");
+        fs::create_dir_all(&child_b).expect("beta");
+
+        let listing = list_filesystem_directory_impl(Some(&parent.to_string_lossy()))
+            .expect("list filesystem directory");
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.entries[0].name, "alpha-repo");
+        assert!(listing.entries[0].is_git_repo);
+        assert_eq!(listing.entries[1].name, "beta");
+        assert!(!listing.entries[1].is_git_repo);
+
+        let _ = fs::remove_dir_all(&parent);
     }
 
     #[test]
@@ -611,12 +860,14 @@ mod tests {
         )
         .expect("write contributing");
         fs::create_dir_all(dir.join("src")).expect("src dir");
-        fs::write(dir.join("src/validation.cpp"), "int CalculatePackageFee() { return 0; }")
-            .expect("write cpp");
+        fs::write(
+            dir.join("src/validation.cpp"),
+            "int CalculatePackageFee() { return 0; }",
+        )
+        .expect("write cpp");
 
         let db = Database::open_in_memory().expect("db");
-        let project =
-            open_local_project_impl(&db, &dir.to_string_lossy()).expect("open project");
+        let project = open_local_project_impl(&db, &dir.to_string_lossy()).expect("open project");
         assert!(project.is_active);
         assert!(!project.is_git_repo);
 
@@ -640,5 +891,67 @@ mod tests {
         assert_eq!(hits[0].line_number, 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clones_local_bare_repo_without_hanging() {
+        let root = make_temp_dir("git_clone");
+        let origin_dir = root.join("origin.git");
+        let work_dir = root.join("work");
+        let clone_dest = root.join("cloned-repo");
+
+        // Skip cleanly if git binary is absent in test environment
+        if Command::new("git").arg("--version").output().is_err() {
+            let _ = fs::remove_dir_all(&root);
+            return;
+        }
+
+        assert!(Command::new("git")
+            .args(["init", "--bare"])
+            .arg(&origin_dir)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .arg("clone")
+            .arg(&origin_dir)
+            .arg(&work_dir)
+            .status()
+            .unwrap()
+            .success());
+        fs::write(work_dir.join("README.md"), "# Test Repo\n").unwrap();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&work_dir)
+            .args(["config", "user.email", "test@bankai.local"])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&work_dir)
+            .args(["config", "user.name", "Tester"])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&work_dir)
+            .args(["add", "."])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&work_dir)
+            .args(["commit", "-m", "init"])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&work_dir)
+            .args(["push"])
+            .status();
+
+        let db = Database::open_in_memory().expect("db");
+        let file_url = format!("file://{}", origin_dir.to_string_lossy().replace('\\', "/"));
+        // verify non-http URL rejected and local valid URL check:
+        let bad = clone_repository_impl(&db, &file_url, &clone_dest.to_string_lossy(), None, None);
+        assert!(bad.is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

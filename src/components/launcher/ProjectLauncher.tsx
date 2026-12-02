@@ -1,0 +1,528 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  ArrowDown,
+  ChevronRight,
+  Clock,
+  Folder,
+  GitBranch,
+  Loader2,
+  Settings,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { BankaiLogo } from '@/components/common/BrandIcons';
+import type { ActivityTab } from '@/components/common/ActivityBar';
+import { backendApi, isTauriRuntime, pickLocalDirectory } from '@/features/backend/tauriApi';
+import { formatRelativeTime } from '@/features/backend/relativeTime';
+import type {
+  ActivityRecord,
+  DirectoryListing,
+  GitEnvironmentInfo,
+  ProjectRecord,
+} from '@/features/backend/types';
+import { CloneRepositoryModal } from './CloneRepositoryModal';
+import { FolderPickerModal } from './FolderPickerModal';
+
+export interface LauncherService {
+  listRecentProjects: () => Promise<ProjectRecord[]>;
+  listRecentActivities: (limit?: number) => Promise<ActivityRecord[]>;
+  pickDirectory: () => Promise<string | null>;
+  openLocalProject: (localPath: string) => Promise<ProjectRecord>;
+  cloneRepository: (
+    remoteUrl: string,
+    destinationDir: string,
+    branch?: string,
+    providerHint?: string
+  ) => Promise<ProjectRecord>;
+  removeProject: (projectId: string) => Promise<void>;
+  getHomeDir?: () => Promise<string>;
+  listDirectory?: (path?: string) => Promise<DirectoryListing>;
+  detectGitEnvironment?: () => Promise<GitEnvironmentInfo>;
+}
+
+const defaultLauncherService: LauncherService = {
+  listRecentProjects: () =>
+    isTauriRuntime() ? backendApi.listRecentProjects() : Promise.resolve([]),
+  listRecentActivities: (limit = 15) =>
+    isTauriRuntime() ? backendApi.listRecentActivities(limit) : Promise.resolve([]),
+  pickDirectory: () => pickLocalDirectory('Select Repository or Project Folder'),
+  openLocalProject: (localPath) => backendApi.openLocalProject(localPath),
+  cloneRepository: (remoteUrl, destinationDir, branch, providerHint) =>
+    backendApi.cloneRepository(remoteUrl, destinationDir, branch, providerHint),
+  removeProject: (projectId) => backendApi.removeProject(projectId),
+  getHomeDir: () => (isTauriRuntime() ? backendApi.getHomeDir() : Promise.resolve('')),
+  listDirectory: (path?: string) => backendApi.listFilesystemDirectory(path),
+  detectGitEnvironment: () =>
+    isTauriRuntime()
+      ? backendApi.detectGitEnvironment()
+      : Promise.resolve({
+          gitInstalled: false,
+          gitVersion: null,
+          userName: null,
+          userEmail: null,
+          credentialHelper: null,
+          connectedProviders: [],
+        }),
+};
+
+interface ProjectLauncherProps {
+  onLaunchProject: (project: ProjectRecord, initialTab?: ActivityTab) => void;
+  onOpenSettings?: () => void;
+  onBack?: () => void;
+  service?: LauncherService;
+}
+
+export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
+  onLaunchProject,
+  onOpenSettings,
+  onBack,
+  service = defaultLauncherService,
+}) => {
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [homeDir, setHomeDir] = useState('');
+  const [gitEnv, setGitEnv] = useState<GitEnvironmentInfo | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isOpeningFolder, setIsOpeningFolder] = useState(false);
+  const [isCloneModalOpen, setIsCloneModalOpen] = useState(false);
+  const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refreshData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const [recentProjects, recentActivities, detectedHome, detectedGit] = await Promise.all([
+        service.listRecentProjects(),
+        service.listRecentActivities(15),
+        service.getHomeDir ? service.getHomeDir().catch(() => '') : Promise.resolve(''),
+        service.detectGitEnvironment
+          ? service.detectGitEnvironment().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setProjects(recentProjects);
+      setActivities(recentActivities);
+      if (detectedHome) setHomeDir(detectedHome);
+      if (detectedGit) setGitEnv(detectedGit);
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : err?.message || 'Failed to load workspace data.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [service]);
+
+  useEffect(() => {
+    void refreshData();
+  }, [refreshData]);
+
+  const openPathAndLaunch = async (selectedPath: string, initialTab?: ActivityTab) => {
+    setIsOpeningFolder(true);
+    setError(null);
+    try {
+      const opened = await service.openLocalProject(selectedPath);
+      onLaunchProject(opened, initialTab);
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : err?.message || 'Unable to open local folder.');
+    } finally {
+      setIsOpeningFolder(false);
+    }
+  };
+
+  const handleOpenLocalFolder = async (e?: React.MouseEvent) => {
+    if (e && e.type === 'contextmenu') {
+      e.preventDefault();
+    }
+    setError(null);
+    setIsOpeningFolder(true);
+    try {
+      const selectedPath = await service.pickDirectory();
+      if (!selectedPath) {
+        return;
+      }
+      const opened = await service.openLocalProject(selectedPath);
+      onLaunchProject(opened);
+    } catch (err: any) {
+      // If native OS dialog fails (e.g. WSL headless GTK portal missing), open built-in filesystem browser
+      if (service.listDirectory && (isTauriRuntime() || service !== defaultLauncherService)) {
+        setIsFolderPickerOpen(true);
+      } else {
+        setError(typeof err === 'string' ? err : err?.message || 'Unable to open local folder.');
+      }
+    } finally {
+      setIsOpeningFolder(false);
+    }
+  };
+
+  const handleOpenRecentProject = async (project: ProjectRecord, initialTab?: ActivityTab) => {
+    setError(null);
+    if (project.status === 'missing') {
+      setError(`Folder not found on disk: ${project.localPath}`);
+      return;
+    }
+
+    try {
+      const refreshed = await service.openLocalProject(project.localPath);
+      onLaunchProject(refreshed, initialTab);
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : err?.message || 'Failed to open project.');
+    }
+  };
+
+  const handleActivityClick = async (activity: ActivityRecord) => {
+    setError(null);
+
+    if (activity.eventType === 'git_connected' || activity.eventType === 'ai_connected') {
+      onOpenSettings?.();
+      return;
+    }
+
+    if (activity.projectId) {
+      const targetProject = projects.find((p) => p.id === activity.projectId);
+      if (!targetProject) {
+        setError('The project linked to this activity is no longer in your recent list.');
+        return;
+      }
+
+      const targetTab: ActivityTab =
+        activity.eventType === 'tests_run'
+          ? 'testing'
+          : activity.eventType === 'commit_reviewed'
+          ? 'source-control'
+          : 'explorer';
+
+      await handleOpenRecentProject(targetProject, targetTab);
+      return;
+    }
+
+    onOpenSettings?.();
+  };
+
+  const handleRemoveRecent = async (e: React.MouseEvent, projectId: string) => {
+    e.stopPropagation();
+    setError(null);
+    try {
+      await service.removeProject(projectId);
+      await refreshData();
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : err?.message || 'Failed to remove project.');
+    }
+  };
+
+  const activeReadyProject =
+    projects.find((p) => p.isActive && p.status !== 'missing') ||
+    projects.find((p) => p.status !== 'missing') ||
+    null;
+
+  const getToneClass = (tone: ActivityRecord['tone']) => {
+    if (tone === 'success') return 'text-emerald-400';
+    if (tone === 'warning') return 'text-amber-400';
+    if (tone === 'error') return 'text-rose-400';
+    return 'text-[#878fa1]';
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+      {/* Top Header */}
+      <div className="w-full flex items-center justify-between pb-6">
+        <div className="flex items-center gap-3">
+          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+            <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
+          </div>
+          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+            PROJECT LAUNCHER
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {gitEnv && gitEnv.gitInstalled && (
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs text-[#a0a8b9]">
+              <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{gitEnv.gitVersion}</span>
+              {gitEnv.connectedProviders.length > 0 && (
+                <span className="text-[#598cf2]">
+                  · {gitEnv.connectedProviders.length} forge connected
+                </span>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onOpenSettings?.()}
+            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs font-medium text-[#878fa1] hover:text-white hover:border-[#3a445d] transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Settings</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="w-full my-auto py-4">
+        <div className="mb-8">
+          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-white tracking-tight mb-2">
+            Where do you want to contribute?
+          </h1>
+          <p className="text-base sm:text-lg text-[#a0a8b9] max-w-2xl">
+            Open any repository on your system to build its contribution profile, index the code, and start working with policy-aware guidance.
+          </p>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-6 p-3.5 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-3 text-rose-300 text-sm"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          {/* Left Column: OPEN PROJECT & RECENT */}
+          <div className="lg:col-span-7 space-y-8">
+            {/* OPEN PROJECT */}
+            <div>
+              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3">
+                OPEN PROJECT
+              </p>
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setIsCloneModalOpen(true);
+                  }}
+                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                      <ArrowDown className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Clone repository from URL</h3>
+                      <p className="text-xs text-[#878fa1] mt-0.5">
+                        Clone GitHub, GitLab, Forgejo, Gitea, or any remote repo
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenLocalFolder}
+                  onContextMenu={handleOpenLocalFolder}
+                  disabled={isOpeningFolder}
+                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer disabled:opacity-60"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                      {isOpeningFolder ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Folder className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Open local folder</h3>
+                      <p className="text-xs text-[#878fa1] mt-0.5">
+                        Select any directory on your computer (not restricted to Bankai)
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
+                </button>
+              </div>
+            </div>
+
+            {/* RECENT */}
+            <div>
+              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3 flex items-center gap-2">
+                <Clock className="w-3.5 h-3.5" />
+                <span>RECENT</span>
+              </p>
+
+              {isLoading ? (
+                <div className="p-4 rounded-xl bg-[#1f2430]/50 border border-[#2b3245] flex items-center gap-2.5 text-sm text-[#878fa1]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading recent workspaces...</span>
+                </div>
+              ) : projects.length === 0 ? (
+                <div className="p-5 rounded-xl bg-[#1f2430]/40 border border-dashed border-[#2b3245] text-sm text-[#878fa1]">
+                  No recent repositories yet. Clone a URL or open a local folder to get started.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {projects.map((project) => (
+                    <div
+                      key={project.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void handleOpenRecentProject(project)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleOpenRecentProject(project);
+                        }
+                      }}
+                      className="p-3.5 rounded-xl bg-[#1f2430]/70 border border-[#2b3245] hover:border-[#3a445d] cursor-pointer flex items-center justify-between gap-3 group transition-all"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-base font-semibold text-white group-hover:text-[#598cf2] transition-colors truncate">
+                          {project.name}
+                        </p>
+                        <p className="text-xs text-[#878fa1] font-mono mt-0.5 truncate">
+                          {project.localPath} · last opened {formatRelativeTime(project.lastOpenedAt)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {project.status === 'missing' ? (
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-amber-950/50 text-amber-400 border border-amber-800/60">
+                            Missing
+                          </span>
+                        ) : (
+                          project.isActive && (
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#252b3a] text-[#598cf2] border border-[#2b3245]">
+                              Active
+                            </span>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => void handleRemoveRecent(e, project.id)}
+                          aria-label={`Remove ${project.name}`}
+                          title="Remove from recent"
+                          className="p-1.5 rounded-lg text-[#878fa1] hover:text-rose-400 hover:bg-[#252b3a] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: RECENT ACTIVITY (Clickable navigation) */}
+          <div className="lg:col-span-5 bg-[#1f2430] border border-[#2b3245] rounded-2xl p-6 shadow-xl">
+            <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-4 flex items-center gap-2">
+              <Activity className="w-3.5 h-3.5 text-[#598cf2]" />
+              <span>RECENT ACTIVITY</span>
+            </p>
+
+            {isLoading ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#878fa1]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Loading activity...</span>
+              </div>
+            ) : activities.length === 0 ? (
+              <div className="py-10 px-4 flex flex-col items-center justify-center text-center">
+                <div className="flex items-center gap-3 mb-3">
+                  <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
+                  <div className="w-9 h-9 rounded-lg bg-[#171c26] border border-[#2b3245] flex items-center justify-center">
+                    <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
+                  </div>
+                </div>
+                <p className="text-sm text-[#a0a8b9]">Open Source Contribution Environment</p>
+                <p className="text-xs text-[#878fa1] mt-2 max-w-xs">
+                  Indexing, test runs, and repository activity will appear here once you open a workspace.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {activities.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void handleActivityClick(item)}
+                    className={`w-full text-left p-2.5 -mx-2.5 rounded-xl hover:bg-[#252b3a]/70 transition-colors flex items-start justify-between gap-3 group cursor-pointer ${
+                      index < activities.length - 1 ? 'border-b border-[#222938]/70 pb-3' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white group-hover:text-[#598cf2] transition-colors truncate">
+                        {item.title}
+                      </p>
+                      {item.subtitle && (
+                        <p className={`text-xs mt-0.5 truncate ${getToneClass(item.tone)}`}>
+                          {item.subtitle}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs text-[#878fa1]">
+                        {formatRelativeTime(item.createdAt)}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[#525b6e] group-hover:text-[#598cf2] transition-colors" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Footer Bar */}
+      <div className="w-full pt-6 border-t border-[#222938]">
+        <div className="flex items-center justify-between text-sm text-[#878fa1]">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              Back
+            </button>
+          ) : (
+            <span className="text-xs text-[#878fa1]">
+              Local projects and SQLite history remain strictly on this device.
+            </span>
+          )}
+
+          {activeReadyProject && (
+            <button
+              type="button"
+              onClick={() => void handleOpenRecentProject(activeReadyProject)}
+              className="px-6 py-2.5 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-sm transition-all shadow-md active:scale-95 flex items-center gap-2 cursor-pointer ml-auto"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Launch {activeReadyProject.name}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <CloneRepositoryModal
+        isOpen={isCloneModalOpen}
+        onClose={() => setIsCloneModalOpen(false)}
+        onBrowseDirectory={service.pickDirectory}
+        onListDirectory={service.listDirectory}
+        defaultHomeDir={homeDir}
+        gitEnv={gitEnv}
+        onClone={service.cloneRepository}
+        onClonedSuccess={(project) => {
+          setIsCloneModalOpen(false);
+          onLaunchProject(project);
+        }}
+      />
+
+      {service.listDirectory && (
+        <FolderPickerModal
+          isOpen={isFolderPickerOpen}
+          title="Open Local Folder"
+          onClose={() => setIsFolderPickerOpen(false)}
+          onListDirectory={service.listDirectory}
+          onSelectFolder={(selectedPath) => {
+            void openPathAndLaunch(selectedPath);
+          }}
+        />
+      )}
+    </div>
+  );
+};

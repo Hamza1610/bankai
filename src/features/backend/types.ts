@@ -185,3 +185,24 @@ export interface LlmProviderRecord {
   isDefault: boolean;
   lastVerifiedAt: number;
 }
+
+export interface DirectoryEntry {
+  name: string;
+  fullPath: string;
+  isGitRepo: boolean;
+}
+
+export interface DirectoryListing {
+  currentPath: string;
+  parentPath: string | null;
+  entries: DirectoryEntry[];
+}
+
+export interface GitEnvironmentInfo {
+  gitInstalled: boolean;
+  gitVersion: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  credentialHelper: string | null;
+  connectedProviders: string[];
+}
