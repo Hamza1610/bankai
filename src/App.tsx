@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { TopMenuBar } from "./components/common/TopMenuBar";
-import { ActivityBar, ActivityTab } from "./components/common/ActivityBar";
-import { StatusBar } from "./components/common/StatusBar";
+import type { ActivityTab } from "./components/common/ActivityBar";
 import { WelcomeWizard } from "./components/setup/WelcomeWizard";
 import { ProjectLauncher } from "./components/launcher/ProjectLauncher";
+import { Workspace } from "./components/workspace/Workspace";
 import type { VerifiedLlmConfig } from "./components/setup/Step3AiProvider";
 import type { GitAccountProfile } from "./features/git-providers";
 import { backendApi, isTauriRuntime } from "./features/backend/tauriApi";
@@ -258,61 +257,21 @@ export function App() {
     );
   }
 
-  const policyLabel =
-    activeProfile?.policyTier === "strict"
-      ? "Strict AI policy"
-      : activeProfile?.policyTier === "permissive"
-      ? "Permissive policy"
-      : "Standard AI policy";
-
   return (
-    <div className="flex flex-col h-screen w-screen bg-app-bg text-text-primary select-none overflow-hidden">
-      <TopMenuBar
-        repo={activeProject.name}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
-
-      <div className="flex flex-1 overflow-hidden">
-        <ActivityBar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
-
-        <div className="w-64 bg-app-surface border-r border-app-border flex flex-col p-4 text-[13px]">
-          <div className="font-semibold text-text-muted uppercase tracking-wider mb-2 text-xs">
-            {activeTab.toUpperCase()}
-          </div>
-          <p className="text-text-secondary font-mono text-xs truncate">
-            {activeProject.localPath}
-          </p>
-        </div>
-
-        <div className="flex-1 flex flex-col bg-app-editor p-6 font-mono text-sm text-text-secondary">
-          <p className="text-white font-semibold mb-2">
-            Workspace Ready: {activeProject.name}
-          </p>
-          <p className="text-text-muted">
-            Full multi-tab Editor, File Explorer, PTY Terminal, and AI Partner Panel will be wired in Phase 3 & 4.
-          </p>
-        </div>
-      </div>
-
-      <StatusBar
-        policy={policyLabel}
-        branch={activeProject.activeBranch || "local"}
-        model={activeLlmConfig?.selectedModel || "No model configured"}
-        level="New contributor"
-        indexStatus={
-          activeProject.astSymbolCount > 0
-            ? `${activeProject.astSymbolCount} symbols indexed`
-            : "Index pending"
-        }
+    <>
+      <Workspace
+        project={activeProject}
+        profile={activeProfile}
+        initialTab={activeTab}
+        llmConfig={activeLlmConfig}
         onOpenProject={() => setViewMode("launcher")}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onProjectSymbolCountChange={(count) =>
+          setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
+        }
       />
       {renderSettingsModal()}
-    </div>
+    </>
   );
 }
 
