@@ -15,9 +15,20 @@ import {
   RoleMapping,
 } from '@/features/ai-providers';
 
+export interface VerifiedLlmConfig {
+  provider: LlmProviderType;
+  endpointUrl: string;
+  apiKey: string;
+  selectedModel: string;
+  explanationModel: string;
+  voicePartnerMode: string;
+  voiceSupported: boolean;
+}
+
 interface Step3Props {
   onNext: () => void;
   onBack: () => void;
+  onProviderVerified?: (config: VerifiedLlmConfig) => void;
 }
 
 interface ProviderMeta {
@@ -52,7 +63,11 @@ const PROVIDERS: ProviderMeta[] = [
   },
 ];
 
-export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
+export const Step3AiProvider: React.FC<Step3Props> = ({
+  onNext,
+  onBack,
+  onProviderVerified,
+}) => {
   const [selectedProvider, setSelectedProvider] = useState<LlmProviderType>('anthropic');
   const [keys, setKeys] = useState<{ [key in LlmProviderType]: string }>({
     anthropic: '',
@@ -107,6 +122,18 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
     const client = getLlmProviderClient(selectedProvider);
     const updatedMapping = client.getDefaultRoleMapping(modelId, availableModels[selectedProvider]);
     setRoleMappings((prev) => ({ ...prev, [selectedProvider]: updatedMapping }));
+
+    const currentEndpoint = isUrlField ? keys[selectedProvider] : client.defaultEndpoint;
+    const currentKey = selectedProvider === 'custom' ? customApiKey : isUrlField ? '' : keys[selectedProvider];
+    onProviderVerified?.({
+      provider: selectedProvider,
+      endpointUrl: currentEndpoint,
+      apiKey: currentKey,
+      selectedModel: modelId,
+      explanationModel: updatedMapping.explanation,
+      voicePartnerMode: updatedMapping.voicePartner,
+      voiceSupported: updatedMapping.voiceSupported,
+    });
   };
 
   const handleTestConnection = async () => {
@@ -134,6 +161,15 @@ export const Step3AiProvider: React.FC<Step3Props> = ({ onNext, onBack }) => {
           tested: true,
           success: true,
           latencyMs: result.latencyMs,
+        });
+        onProviderVerified?.({
+          provider: selectedProvider,
+          endpointUrl: endpoint || client.defaultEndpoint,
+          apiKey,
+          selectedModel: result.defaultModel,
+          explanationModel: result.roleMapping.explanation,
+          voicePartnerMode: result.roleMapping.voicePartner,
+          voiceSupported: result.roleMapping.voiceSupported,
         });
       } else {
         setAvailableModels((prev) => ({ ...prev, [selectedProvider]: undefined }));
