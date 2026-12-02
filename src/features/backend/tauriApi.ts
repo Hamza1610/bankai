@@ -5,6 +5,7 @@ import type {
   ActivityEventType,
   ActivityRecord,
   ActivityTone,
+  AppPreferencesRecord,
   ChatContextItem,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -17,6 +18,7 @@ import type {
   IndexedSymbolRecord,
   IndexSummary,
   LlmProviderRecord,
+  LocalDataStatsRecord,
   OpenTabRecord,
   PartnerMode,
   ProjectRecord,
@@ -318,5 +320,50 @@ export const backendApi = {
   listLlmProviders(): Promise<LlmProviderRecord[]> {
     ensureTauri();
     return invoke('list_llm_providers');
+  },
+
+  saveSecret(secretRef: string, value: string): Promise<void> {
+    ensureTauri();
+    return invoke('save_secret', { secretRef, value });
+  },
+
+  getSecret(secretRef: string): Promise<string | null> {
+    ensureTauri();
+    return invoke('get_secret', { secretRef });
+  },
+
+  deleteSecret(secretRef: string): Promise<void> {
+    ensureTauri();
+    return invoke('delete_secret', { secretRef });
+  },
+
+  deleteGitAccount(accountId: string): Promise<void> {
+    ensureTauri();
+    return invoke('delete_git_account', { accountId });
+  },
+
+  deleteLlmProvider(providerId: string): Promise<void> {
+    ensureTauri();
+    return invoke('delete_llm_provider', { providerId });
+  },
+
+  getAppPreferences(): Promise<AppPreferencesRecord> {
+    ensureTauri();
+    return invoke('get_app_preferences');
+  },
+
+  saveAppPreferences(prefs: AppPreferencesRecord): Promise<AppPreferencesRecord> {
+    ensureTauri();
+    return invoke('save_app_preferences', { prefs });
+  },
+
+  getLocalDataStats(): Promise<LocalDataStatsRecord> {
+    ensureTauri();
+    return invoke('get_local_data_stats');
+  },
+
+  clearLocalHistory(): Promise<void> {
+    ensureTauri();
+    return invoke('clear_local_history');
   },
 };
