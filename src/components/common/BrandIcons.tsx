@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const OsceLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-5 text-[#598cf2]' }) => (
+export const BankaiLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-5 text-[#598cf2]' }) => (
   <svg
     className={className}
     viewBox="0 0 24 24"
@@ -16,6 +16,9 @@ export const OsceLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-
     <path d="M3 21l7-7" />
   </svg>
 );
+
+// Backward-compatible alias
+export const OsceLogo = BankaiLogo;
 
 export const GitHubIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor">
