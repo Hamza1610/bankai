@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { ChevronLeft, ShieldCheck, X } from 'lucide-react';
 import { TopMenuBar, TopMenuActionId } from '@/components/common/TopMenuBar';
 import { ActivityBar, ActivityTab } from '@/components/common/ActivityBar';
 import { StatusBar } from '@/components/common/StatusBar';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
+  AppPreferencesRecord,
   ContributionProfileRecord,
   FileTreeNode,
   GitStatusEntry,
@@ -25,6 +26,7 @@ import { PrimarySidebar } from './PrimarySidebar';
 import { CodeEditor } from './CodeEditor';
 import { TerminalPanel, BottomPanelTab } from './TerminalPanel';
 import { QuickOpenModal, QuickOpenMode } from './QuickOpenModal';
+import { AiPartnerPanel, AiPartnerService } from './AiPartnerPanel';
 
 export interface WorkspaceService {
   readProjectTree: (localPath: string) => Promise<FileTreeNode[]>;
@@ -72,10 +74,13 @@ export interface WorkspaceProps {
   profile: ContributionProfileRecord | null;
   initialTab?: ActivityTab;
   llmConfig: VerifiedLlmConfig | null;
+  preferences?: AppPreferencesRecord;
+  openAiPanelSeq?: number;
   onOpenProject: () => void;
   onOpenSettings: () => void;
   onProjectSymbolCountChange?: (count: number) => void;
   service?: WorkspaceService;
+  aiPartnerService?: AiPartnerService;
   renderAiPartnerPanel?: (ctx: {
     activeFile: OpenEditorTab | null;
     highlightRange: HighlightRange | null;
@@ -88,10 +93,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   profile,
   initialTab = 'explorer',
   llmConfig,
+  preferences,
+  openAiPanelSeq = 0,
   onOpenProject,
   onOpenSettings,
   onProjectSymbolCountChange,
   service = defaultWorkspaceService,
+  aiPartnerService,
   renderAiPartnerPanel,
 }) => {
   const [activeTab, setActiveTab] = useState<ActivityTab>(initialTab);
@@ -119,13 +127,31 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const [findInFileOpen, setFindInFileOpen] = useState(false);
   const [quickOpenMode, setQuickOpenMode] = useState<QuickOpenMode | null>(null);
-  const [fontSizePx, setFontSizePx] = useState(14);
+  const [fontSizePx, setFontSizePx] = useState(preferences?.editorFontSize ?? 14);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
+
+  useEffect(() => {
+    if (preferences?.editorFontSize) {
+      setFontSizePx(preferences.editorFontSize);
+    }
+  }, [preferences?.editorFontSize]);
+
+  useEffect(() => {
+    if (openAiPanelSeq > 0) {
+      setAiPanelOpen(true);
+    }
+  }, [openAiPanelSeq]);
   const [pendingCommand, setPendingCommand] = useState<{ command: string; seq: number } | null>(
     null
   );
   const [clearTerminalSeq, setClearTerminalSeq] = useState(0);
   const [newTerminalSeq, setNewTerminalSeq] = useState(0);
+  const [pendingContextRequest, setPendingContextRequest] = useState<{
+    relativePath: string;
+    startLine: number;
+    endLine: number;
+    seq: number;
+  } | null>(null);
 
   const appendLog = useCallback((entry: Omit<OutputLogEntry, 'id' | 'timestamp'>) => {
     const now = new Date();
@@ -429,6 +455,12 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         break;
       case 'ask-selection':
         setAiPanelOpen(true);
+        if (highlightRange) {
+          setPendingContextRequest({
+            ...highlightRange,
+            seq: Date.now(),
+          });
+        }
         break;
       case 'toggle-sidebar':
         setSidebarOpen((p) => !p);
@@ -492,11 +524,17 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       } else if (key === 'b') {
         e.preventDefault();
         setSidebarOpen((p) => !p);
+      } else if (key === 'v' && e.shiftKey) {
+        e.preventDefault();
+        setAiPanelOpen((p) => !p);
+      } else if (key === ',' && !e.shiftKey) {
+        e.preventDefault();
+        onOpenSettings();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeFilePath, handleSaveFile]);
+  }, [activeFilePath, handleSaveFile, onOpenSettings]);
 
   const handleActivityTabClick = (tab: ActivityTab) => {
     if (tab === activeTab) {
@@ -574,7 +612,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             onSelectLineRange={(rel, start, end) =>
               setHighlightRange({ relativePath: rel, startLine: start, endLine: end })
             }
-            onAskPartnerSelection={() => setAiPanelOpen(true)}
+            onAskPartnerSelection={(rel, start, end) => {
+              setAiPanelOpen(true);
+              setPendingContextRequest({
+                relativePath: rel,
+                startLine: start,
+                endLine: end,
+                seq: Date.now(),
+              });
+            }}
           />
 
           <TerminalPanel
@@ -583,6 +629,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             isCollapsed={bottomCollapsed}
             outputLogs={outputLogs}
             problems={problems}
+            fontSizePx={fontSizePx}
             pendingCommand={pendingCommand}
             clearSeq={clearTerminalSeq}
             newTerminalSeq={newTerminalSeq}
@@ -620,31 +667,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 onOpenAndHighlight: (rel, start, end) => void handleOpenFile(rel, start, end),
               })
             ) : (
-              <div className="flex flex-col h-full p-4 justify-between">
-                <div className="flex items-center justify-between border-b border-[#222938] pb-3">
-                  <span className="text-[11px] font-bold tracking-wider uppercase text-[#878fa1]">
-                    AI PARTNER
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAiPanelOpen(false)}
-                    aria-label="Collapse AI Partner Panel"
-                    className="p-1 rounded text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="my-auto text-center px-3 space-y-2">
-                  <Sparkles className="w-6 h-6 text-[#598cf2] mx-auto" />
-                  <p className="text-sm font-semibold text-white">AI Partner Panel</p>
-                  <p className="text-xs text-[#878fa1]">
-                    Interactive chat, + Context picker, Voice Partner, Mic, and real-time code scroll/highlight dispatch are wired in Phase 4.
-                  </p>
-                </div>
-                <div className="text-[11px] text-[#878fa1] border-t border-[#222938] pt-2">
-                  {llmConfig ? `${llmConfig.selectedModel}` : 'No LLM configured'}
-                </div>
-              </div>
+              <AiPartnerPanel
+                project={{ ...project, astSymbolCount: symbolCount }}
+                profile={profile}
+                llmConfig={llmConfig}
+                fileTree={fileTree}
+                openTabs={openTabs}
+                activeFile={activeEditorTab}
+                highlightRange={highlightRange}
+                initialPartnerMode={preferences?.partnerDefaultMode ?? 'teach'}
+                pendingContextRequest={pendingContextRequest}
+                onOpenAndHighlight={(rel, start, end) => void handleOpenFile(rel, start, end)}
+                onOpenSettings={onOpenSettings}
+                onCollapsePanel={() => setAiPanelOpen(false)}
+                service={aiPartnerService}
+              />
             )}
           </aside>
         )}
