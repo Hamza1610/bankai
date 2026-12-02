@@ -1,0 +1,1523 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { BankaiLogo } from '@/components/common/BrandIcons';
+import { AccessTokenModal } from '@/components/setup/git-auth/AccessTokenModal';
+import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
+import {
+  getLlmProviderClient,
+  LlmModelInfo,
+  LlmProviderType,
+} from '@/features/ai-providers';
+import {
+  getGitForgeClient,
+  GitAccountProfile,
+  GitForgeType,
+} from '@/features/git-providers';
+import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
+import type {
+  AppPreferencesRecord,
+  GitAccountRecord,
+  LlmProviderRecord,
+  LocalDataStatsRecord,
+  PartnerMode,
+} from '@/features/backend/types';
+
+export type SettingsTab =
+  | 'llm'
+  | 'accounts'
+  | 'voice'
+  | 'appearance'
+  | 'keybindings'
+  | 'privacy';
+
+export interface KeybindingDef {
+  id: string;
+  label: string;
+  shortcut: string;
+}
+
+export const DEFAULT_KEYBINDINGS: KeybindingDef[] = [
+  { id: 'open-project', label: 'Open project', shortcut: 'Ctrl + O' },
+  { id: 'quick-open', label: 'Quick open', shortcut: 'Ctrl + P' },
+  { id: 'search-repo', label: 'Search in repository', shortcut: 'Ctrl + Shift + F' },
+  { id: 'toggle-terminal', label: 'Toggle terminal', shortcut: 'Ctrl + `' },
+  { id: 'voice-partner', label: 'Voice Partner', shortcut: 'Ctrl + Shift + V' },
+  { id: 'push-to-talk', label: 'Push to talk', shortcut: 'Hold Space' },
+  { id: 'settings', label: 'Settings', shortcut: 'Ctrl + ,' },
+];
+
+export const DEFAULT_APP_PREFERENCES: AppPreferencesRecord = {
+  theme: 'dark',
+  editorFontSize: 13,
+  interfaceDensity: 'comfortable',
+  partnerDefaultMode: 'teach',
+  voiceGuidanceEnabled: true,
+  micOffByDefault: true,
+  audioInputDevice: 'System microphone',
+  audioOutputDevice: 'System speakers',
+  pushToTalkShortcut: 'Hold Space',
+  keybindingsJson: '{}',
+  updatedAt: 0,
+};
+
+export interface SettingsService {
+  listLlmProviders: () => Promise<LlmProviderRecord[]>;
+  saveLlmProvider: (record: LlmProviderRecord, apiKey: string) => Promise<LlmProviderRecord>;
+  deleteLlmProvider: (providerId: string) => Promise<void>;
+  listGitAccounts: () => Promise<GitAccountRecord[]>;
+  saveGitAccount: (record: GitAccountRecord, token: string) => Promise<GitAccountRecord>;
+  deleteGitAccount: (accountId: string) => Promise<void>;
+  getAppPreferences: () => Promise<AppPreferencesRecord>;
+  saveAppPreferences: (prefs: AppPreferencesRecord) => Promise<AppPreferencesRecord>;
+  getLocalDataStats: () => Promise<LocalDataStatsRecord>;
+  clearLocalHistory: () => Promise<void>;
+}
+
+const defaultSettingsService: SettingsService = {
+  listLlmProviders: () =>
+    isTauriRuntime() ? backendApi.listLlmProviders() : Promise.resolve([]),
+  saveLlmProvider: async (record, apiKey) => {
+    if (!isTauriRuntime()) return record;
+    if (record.secretRef && apiKey) {
+      await backendApi.saveSecret(record.secretRef, apiKey);
+    }
+    return backendApi.saveLlmProvider(record);
+  },
+  deleteLlmProvider: (id) =>
+    isTauriRuntime() ? backendApi.deleteLlmProvider(id) : Promise.resolve(),
+  listGitAccounts: () =>
+    isTauriRuntime() ? backendApi.listGitAccounts() : Promise.resolve([]),
+  saveGitAccount: async (record, token) => {
+    if (!isTauriRuntime()) return record;
+    if (record.secretRef && token) {
+      await backendApi.saveSecret(record.secretRef, token);
+    }
+    return backendApi.saveGitAccount(record);
+  },
+  deleteGitAccount: (id) =>
+    isTauriRuntime() ? backendApi.deleteGitAccount(id) : Promise.resolve(),
+  getAppPreferences: () =>
+    isTauriRuntime()
+      ? backendApi.getAppPreferences()
+      : Promise.resolve(DEFAULT_APP_PREFERENCES),
+  saveAppPreferences: (prefs) =>
+    isTauriRuntime() ? backendApi.saveAppPreferences(prefs) : Promise.resolve(prefs),
+  getLocalDataStats: () =>
+    isTauriRuntime()
+      ? backendApi.getLocalDataStats()
+      : Promise.resolve({
+          projectCount: 0,
+          activityCount: 0,
+          indexedFileCount: 0,
+          indexedSymbolCount: 0,
+          chatSessionCount: 0,
+          chatMessageCount: 0,
+        }),
+  clearLocalHistory: () =>
+    isTauriRuntime() ? backendApi.clearLocalHistory() : Promise.resolve(),
+};
+
+interface SettingsPageProps {
+  initialTab?: SettingsTab;
+  backLabel?: string;
+  activeLlmConfig: VerifiedLlmConfig | null;
+  connectedGitAccount: GitAccountProfile | null;
+  preferences: AppPreferencesRecord;
+  onBack: () => void;
+  onTryVoicePartner: () => void;
+  onLlmConfigUpdated: (config: VerifiedLlmConfig | null) => void;
+  onGitAccountUpdated: (account: GitAccountProfile | null) => void;
+  onPreferencesUpdated: (prefs: AppPreferencesRecord) => void;
+  onLocalHistoryCleared?: () => void;
+  service?: SettingsService;
+}
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  initialTab = 'llm',
+  backLabel = 'Back to workspace',
+  activeLlmConfig,
+  connectedGitAccount,
+  preferences,
+  onBack,
+  onTryVoicePartner,
+  onLlmConfigUpdated,
+  onGitAccountUpdated,
+  onPreferencesUpdated,
+  onLocalHistoryCleared,
+  service = defaultSettingsService,
+}) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [llmRecords, setLlmRecords] = useState<LlmProviderRecord[]>([]);
+  const [gitRecords, setGitRecords] = useState<GitAccountRecord[]>([]);
+  const [localStats, setLocalStats] = useState<LocalDataStatsRecord | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  // LLM Provider Edit Modal state
+  const [editingLlm, setEditingLlm] = useState<LlmProviderType | null>(null);
+  const [llmApiKeyInput, setLlmApiKeyInput] = useState('');
+  const [llmEndpointInput, setLlmEndpointInput] = useState('');
+  const [llmShowSecret, setLlmShowSecret] = useState(false);
+  const [llmModels, setLlmModels] = useState<LlmModelInfo[]>([]);
+  const [llmSelectedModel, setLlmSelectedModel] = useState('');
+  const [llmTesting, setLlmTesting] = useState(false);
+  const [llmError, setLlmError] = useState<string | null>(null);
+
+  // Accounts Connect / Manage Modal state
+  const [connectingGitProvider, setConnectingGitProvider] = useState<GitForgeType | null>(null);
+  const [gitTokenError, setGitTokenError] = useState<string | null>(null);
+  const [gitValidating, setGitValidating] = useState(false);
+  const [managingGitRecord, setManagingGitRecord] = useState<GitAccountRecord | null>(null);
+  const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+
+  // Voice Partner modals state
+  const [showStyleModal, setShowStyleModal] = useState(false);
+  const [showAudioDevicesModal, setShowAudioDevicesModal] = useState(false);
+  const [enumeratedInputs, setEnumeratedInputs] = useState<MediaDeviceInfo[]>([]);
+  const [showShortcutModal, setShowShortcutModal] = useState(false);
+
+  // Keybindings state
+  const [keybindingSearch, setKeybindingSearch] = useState('');
+  const [rebindingId, setRebindingId] = useState<string | null>(null);
+
+  // Appearance font edit state
+  const [editingFontSize, setEditingFontSize] = useState(false);
+
+  // Privacy & Data modals state
+  const [privacyModal, setPrivacyModal] = useState<'telemetry' | 'cloud' | 'local' | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [isClearingHistory, setIsClearingHistory] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [llms, gits, stats] = await Promise.all([
+        service.listLlmProviders(),
+        service.listGitAccounts(),
+        service.getLocalDataStats(),
+      ]);
+      setLlmRecords(llms);
+      setGitRecords(gits);
+      setLocalStats(stats);
+    } catch {
+      // Ignore transient errors
+    }
+  }, [service]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const updatePrefs = async (patch: Partial<AppPreferencesRecord>) => {
+    const next: AppPreferencesRecord = {
+      ...preferences,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    const saved = await service.saveAppPreferences(next);
+    onPreferencesUpdated(saved);
+  };
+
+  // --- LLM Provider modal handlers ---
+  const openLlmEditor = (provider: LlmProviderType) => {
+    const client = getLlmProviderClient(provider);
+    const existing = llmRecords.find((r) => r.provider === provider);
+    const fromActive = activeLlmConfig?.provider === provider ? activeLlmConfig : null;
+
+    setEditingLlm(provider);
+    setLlmEndpointInput(
+      existing?.endpointUrl || fromActive?.endpointUrl || client.defaultEndpoint
+    );
+    setLlmApiKeyInput(fromActive?.apiKey || '');
+    setLlmSelectedModel(existing?.selectedModel || fromActive?.selectedModel || '');
+    setLlmModels([]);
+    setLlmError(null);
+    setLlmShowSecret(false);
+  };
+
+  const handleTestAndLoadLlmModels = async () => {
+    if (!editingLlm) return;
+    setLlmTesting(true);
+    setLlmError(null);
+    try {
+      const client = getLlmProviderClient(editingLlm);
+      const res = await client.testConnection(llmApiKeyInput, llmEndpointInput);
+      if (!res.success) {
+        setLlmError(res.error.message);
+        setLlmModels([]);
+        return;
+      }
+      setLlmModels(res.models);
+      setLlmSelectedModel((prev) =>
+        res.models.some((m) => m.id === prev) ? prev : res.defaultModel
+      );
+    } catch (err: any) {
+      setLlmError(err?.message || 'Failed to verify LLM provider.');
+    } finally {
+      setLlmTesting(false);
+    }
+  };
+
+  const handleSaveLlmConfig = async () => {
+    if (!editingLlm) return;
+    if (!llmSelectedModel.trim()) {
+      setLlmError('Verify connection first to select a live model from the provider.');
+      return;
+    }
+
+    const client = getLlmProviderClient(editingLlm);
+    const mapping = client.getDefaultRoleMapping(llmSelectedModel, llmModels);
+    const secretRef = llmApiKeyInput.trim() ? `vault:llm:${editingLlm}` : null;
+
+    const record: LlmProviderRecord = {
+      id: llmRecords.find((r) => r.provider === editingLlm)?.id || '',
+      provider: editingLlm,
+      endpointUrl: llmEndpointInput.trim() || client.defaultEndpoint,
+      selectedModel: llmSelectedModel,
+      explanationModel: mapping.explanation,
+      voicePartnerMode: mapping.voicePartner,
+      voiceSupported: mapping.voiceSupported,
+      secretRef,
+      isDefault: true,
+      lastVerifiedAt: Date.now(),
+    };
+
+    const saved = await service.saveLlmProvider(record, llmApiKeyInput.trim());
+    onLlmConfigUpdated({
+      provider: editingLlm,
+      endpointUrl: saved.endpointUrl,
+      apiKey: llmApiKeyInput.trim(),
+      selectedModel: saved.selectedModel,
+      explanationModel: saved.explanationModel,
+      voicePartnerMode: saved.voicePartnerMode,
+      voiceSupported: saved.voiceSupported,
+    });
+
+    await loadAll();
+    setEditingLlm(null);
+    setStatusMessage(`Saved ${editingLlm} (${saved.selectedModel}).`);
+  };
+
+  const handleRemoveLlmProvider = async (record: LlmProviderRecord) => {
+    await service.deleteLlmProvider(record.id);
+    if (activeLlmConfig?.provider === record.provider) {
+      onLlmConfigUpdated(null);
+    }
+    await loadAll();
+    setEditingLlm(null);
+  };
+
+  // --- Accounts handlers ---
+  const handleConnectGitToken = async (
+    accountName: string,
+    token: string,
+    instanceUrl?: string
+  ) => {
+    if (!connectingGitProvider) return;
+    setGitValidating(true);
+    setGitTokenError(null);
+
+    try {
+      const client = getGitForgeClient(connectingGitProvider);
+      const targetUrl = instanceUrl?.trim() || client.defaultInstanceUrl;
+      const validation = await client.validateToken(token, targetUrl);
+      if (!validation.isValid) {
+        setGitTokenError(validation.error.message);
+        return;
+      }
+
+      const secretRef = `vault:git:${connectingGitProvider}:${validation.profile.username}`;
+      const dbRecord: GitAccountRecord = {
+        id: `${connectingGitProvider}_${validation.profile.username}`,
+        provider: connectingGitProvider,
+        instanceUrl: targetUrl,
+        username: validation.profile.username,
+        displayName: validation.profile.displayName || accountName,
+        email: validation.profile.email || null,
+        avatarUrl: validation.profile.avatarUrl || null,
+        authMethod: 'pat',
+        scopesJson: JSON.stringify(validation.profile.scopes),
+        secretRef,
+        isDefault: true,
+        connectedAt: Date.now(),
+      };
+
+      const saved = await service.saveGitAccount(dbRecord, token.trim());
+      onGitAccountUpdated({
+        id: saved.id,
+        provider: connectingGitProvider,
+        authMethod: 'pat',
+        instanceUrl: saved.instanceUrl,
+        username: saved.username,
+        displayName: saved.displayName || saved.username,
+        email: saved.email || undefined,
+        avatarUrl: saved.avatarUrl || undefined,
+        token: token.trim(),
+        scopes: validation.profile.scopes,
+        connectedAt: new Date(saved.connectedAt).toISOString(),
+      });
+
+      await loadAll();
+      setConnectingGitProvider(null);
+      setStatusMessage(`Connected ${connectingGitProvider} (@${saved.username}).`);
+    } catch (err: any) {
+      setGitTokenError(err?.message || 'Failed to verify Git token.');
+    } finally {
+      setGitValidating(false);
+    }
+  };
+
+  const handleDisconnectGitAccount = async (record: GitAccountRecord) => {
+    await service.deleteGitAccount(record.id);
+    if (connectedGitAccount?.id === record.id) {
+      onGitAccountUpdated(null);
+    }
+    await loadAll();
+    setManagingGitRecord(null);
+  };
+
+  // --- Keybinding helpers ---
+  const parsedCustomBindings: Record<string, string> = (() => {
+    try {
+      const obj = JSON.parse(preferences.keybindingsJson || '{}');
+      return typeof obj === 'object' && obj !== null ? obj : {};
+    } catch {
+      return {};
+    }
+  })();
+
+  const effectiveKeybindings = DEFAULT_KEYBINDINGS.map((kb) => ({
+    ...kb,
+    shortcut: parsedCustomBindings[kb.id] || kb.shortcut,
+  }));
+
+  useEffect(() => {
+    if (!rebindingId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        setRebindingId(null);
+        return;
+      }
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const parts: string[] = [];
+      if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+      if (e.shiftKey) parts.push('Shift');
+      if (e.altKey) parts.push('Alt');
+      parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
+      const combo = parts.join(' + ');
+
+      const updatedMap = { ...parsedCustomBindings, [rebindingId]: combo };
+      void updatePrefs({ keybindingsJson: JSON.stringify(updatedMap) });
+      setRebindingId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [rebindingId, parsedCustomBindings]);
+
+  // --- Clear local history ---
+  const handleConfirmClearLocalHistory = async () => {
+    setIsClearingHistory(true);
+    try {
+      await service.clearLocalHistory();
+      await loadAll();
+      onLocalHistoryCleared?.();
+      setConfirmClearOpen(false);
+      setStatusMessage('Cleared cached indexes, activity timeline, and chat history.');
+    } finally {
+      setIsClearingHistory(false);
+    }
+  };
+
+  // Show AccessTokenModal full screen when connecting a Git account from Accounts tab
+  if (connectingGitProvider) {
+    return (
+      <AccessTokenModal
+        provider={connectingGitProvider}
+        onConnect={handleConnectGitToken}
+        onCancel={() => {
+          setConnectingGitProvider(null);
+          setGitTokenError(null);
+        }}
+        onSwitchToOAuth={() =>
+          setGitTokenError('Personal Access Tokens are used for direct repository authentication.')
+        }
+        isValidating={gitValidating}
+        serverError={gitTokenError}
+        onClearError={() => setGitTokenError(null)}
+      />
+    );
+  }
+
+  const navItems: Array<{ id: SettingsTab; label: string }> = [
+    { id: 'llm', label: 'LLM Providers' },
+    { id: 'accounts', label: 'Accounts' },
+    { id: 'voice', label: 'Voice Partner' },
+    { id: 'appearance', label: 'Appearance' },
+    { id: 'keybindings', label: 'Keybindings' },
+    { id: 'privacy', label: 'Privacy and data' },
+  ];
+
+  const getLlmDisplayRecord = (provider: LlmProviderType) => {
+    const fromDb = llmRecords.find((r) => r.provider === provider);
+    if (fromDb) return fromDb;
+    if (activeLlmConfig?.provider === provider) {
+      return {
+        id: 'session',
+        provider,
+        endpointUrl: activeLlmConfig.endpointUrl,
+        selectedModel: activeLlmConfig.selectedModel,
+        explanationModel: activeLlmConfig.explanationModel,
+        voicePartnerMode: activeLlmConfig.voicePartnerMode,
+        voiceSupported: activeLlmConfig.voiceSupported,
+        secretRef: activeLlmConfig.apiKey ? `vault:llm:${provider}` : null,
+        isDefault: true,
+        lastVerifiedAt: Date.now(),
+      } as LlmProviderRecord;
+    }
+    return null;
+  };
+
+  const getGitDisplayRecord = (provider: GitForgeType): GitAccountRecord | null => {
+    const fromDb = gitRecords.find((r) => r.provider === provider);
+    if (fromDb) return fromDb;
+    if (connectedGitAccount?.provider === provider) {
+      return {
+        id: connectedGitAccount.id,
+        provider,
+        instanceUrl: connectedGitAccount.instanceUrl,
+        username: connectedGitAccount.username,
+        displayName: connectedGitAccount.displayName || null,
+        email: connectedGitAccount.email || null,
+        avatarUrl: connectedGitAccount.avatarUrl || null,
+        authMethod: connectedGitAccount.authMethod,
+        scopesJson: JSON.stringify(connectedGitAccount.scopes),
+        secretRef: '',
+        isDefault: true,
+        connectedAt: Date.now(),
+      };
+    }
+    return null;
+  };
+
+  const openAudioConfigure = async () => {
+    setShowAudioDevicesModal(true);
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        setEnumeratedInputs(list.filter((d) => d.kind === 'audioinput'));
+      } catch {
+        setEnumeratedInputs([]);
+      }
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen bg-[#171c26] text-white overflow-hidden select-none">
+      {/* Left Navigation Sidebar */}
+      <aside className="w-64 bg-[#151923] border-r border-[#222938] flex flex-col justify-between p-4 shrink-0">
+        <div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex items-center gap-2 px-2 py-1.5 text-xs text-[#a0a8b9] hover:text-white transition-colors mb-6 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{backLabel}</span>
+          </button>
+
+          <nav aria-label="Settings navigation" className="space-y-1">
+            {navItems.map((item) => {
+              const isSelected = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setStatusMessage(null);
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-lg text-left text-sm font-medium transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#4b7beb] text-white shadow'
+                      : 'text-[#a0a8b9] hover:text-white hover:bg-[#1f2430]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Branding: Bankai + Logo */}
+        <div className="px-2 pt-4 border-t border-[#222938]">
+          <div className="flex items-center gap-2 mb-0.5">
+            <span className="text-sm font-bold text-white tracking-tight">Bankai</span>
+            <BankaiLogo className="w-4 h-4 text-[#598cf2]" />
+          </div>
+          <p className="text-xs text-[#878fa1]">Contribution Environment</p>
+        </div>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <header className="h-12 px-8 sm:px-12 border-b border-[#222938] flex items-center justify-between shrink-0">
+          <h1 className="text-sm font-semibold text-white">Settings</h1>
+          {statusMessage && (
+            <span className="text-xs text-emerald-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {statusMessage}
+            </span>
+          )}
+        </header>
+
+        <main className="flex-1 overflow-y-auto px-8 sm:px-12 py-8">
+          <div className="max-w-3xl space-y-6">
+            {/* TAB 1: LLM PROVIDERS */}
+            {activeTab === 'llm' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">LLM Providers</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    API keys stay encrypted on this machine. Assign models to explanation and voice roles.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  {(
+                    [
+                      { id: 'anthropic' as LlmProviderType, title: 'Anthropic (Claude)' },
+                      { id: 'openai' as LlmProviderType, title: 'OpenAI' },
+                      { id: 'ollama' as LlmProviderType, title: 'Local (Ollama)' },
+                      { id: 'custom' as LlmProviderType, title: 'Custom endpoint' },
+                    ] as const
+                  ).map((item) => {
+                    const rec = getLlmDisplayRecord(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4"
+                      >
+                        <div>
+                          <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                          {rec ? (
+                            <>
+                              <p className="text-xs text-[#a0a8b9] mt-1">
+                                Model: <span className="font-mono text-white">{rec.selectedModel}</span> · Roles:{' '}
+                                {rec.voiceSupported ? 'Explanation, Voice' : 'Explanation'}
+                              </p>
+                              <p className="text-xs text-emerald-400 mt-1">Connected</p>
+                            </>
+                          ) : (
+                            <>
+                              <p className="text-xs text-[#878fa1] mt-1">
+                                {item.id === 'ollama'
+                                  ? 'localhost:11434 · Optional offline runner'
+                                  : 'Model: Not configured · Roles: Not assigned'}
+                              </p>
+                              <p className="text-xs text-[#878fa1] mt-1">Not connected</p>
+                            </>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openLlmEditor(item.id)}
+                          className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                        >
+                          {rec ? 'Edit' : 'Add'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">Your keys, your control</h4>
+                    <p className="text-xs text-[#878fa1] mt-1">
+                      Cloud LLM calls are explicit and user-keyed. Local models can be used offline.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('appearance')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                  >
+                    <span>Appearance settings</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* TAB 2: ACCOUNTS */}
+            {activeTab === 'accounts' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Accounts</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    Manage the accounts used to access repositories and publish your contributions.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  {(
+                    [
+                      { id: 'github' as GitForgeType, title: 'GitHub' },
+                      { id: 'gitlab' as GitForgeType, title: 'GitLab' },
+                      { id: 'forgejo' as GitForgeType, title: 'Forgejo / Gitea' },
+                    ] as const
+                  ).map((item) => {
+                    const rec = getGitDisplayRecord(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4"
+                      >
+                        <div>
+                          <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                          {rec ? (
+                            <>
+                              <p className="text-xs text-[#a0a8b9] mt-1">
+                                Connected account (@{rec.username}) · Repository access enabled
+                              </p>
+                              <p className="text-xs text-emerald-400 mt-1">Connected</p>
+                            </>
+                          ) : (
+                            <p className="text-xs text-[#878fa1] mt-1">
+                              Connect an account to open and contribute to {item.title} repositories.
+                            </p>
+                          )}
+                        </div>
+
+                        {rec ? (
+                          <button
+                            type="button"
+                            onClick={() => setManagingGitRecord(rec)}
+                            className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                          >
+                            Manage
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConnectingGitProvider(item.id)}
+                            className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                          >
+                            Connect
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">Repository permissions</h4>
+                    <p className="text-xs text-[#878fa1] mt-1">
+                      Bankai requests repository access only when you connect an account. Review permissions before authorizing a provider.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPermissionsModal(true)}
+                    className="px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                  >
+                    Review access
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* TAB 3: VOICE PARTNER */}
+            {activeTab === 'voice' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Voice Partner</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    Choose how your partner speaks, listens, and guides you through the repository.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Partner styles</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        Teach, Critical, and Peer · Active: <span className="text-white capitalize">{preferences.partnerDefaultMode}</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowStyleModal(true)}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Choose
+                    </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Audio devices</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        Input: {preferences.audioInputDevice} · Output: {preferences.audioOutputDevice}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void openAudioConfigure()}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Configure
+                    </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Activation shortcut</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        Push to talk: {preferences.pushToTalkShortcut} ·{' '}
+                        {preferences.micOffByDefault ? 'Microphone off by default' : 'Microphone armed'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowShortcutModal(true)}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={onTryVoicePartner}
+                    className="px-5 py-2.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-xs font-semibold text-white shadow cursor-pointer"
+                  >
+                    Try Voice Partner
+                  </button>
+                  <p className="text-xs text-[#878fa1]">
+                    Voice starts only when you turn on the microphone.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {/* TAB 4: APPEARANCE */}
+            {activeTab === 'appearance' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Appearance</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    Personalize the editor without changing your repository or contribution profile.
+                  </p>
+                </div>
+
+                <div className="space-y-5">
+                  <div>
+                    <h3 className="text-sm font-bold text-white mb-2.5">Color theme</h3>
+                    <div className="flex items-center gap-3">
+                      {(['dark', 'light'] as const).map((themeOpt) => (
+                        <button
+                          key={themeOpt}
+                          type="button"
+                          onClick={() => void updatePrefs({ theme: themeOpt })}
+                          className={`px-5 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors cursor-pointer ${
+                            preferences.theme === themeOpt
+                              ? 'bg-[#4b7beb] border-[#4b7beb] text-white'
+                              : 'bg-[#1f2430] border-[#2b3245] text-[#d1d5db] hover:border-[#4e5d78]'
+                          }`}
+                        >
+                          {themeOpt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-base font-semibold text-white">Editor font size</h3>
+                        <p className="text-xs text-[#878fa1] mt-1">
+                          {preferences.editorFontSize} px · Applies to code and terminal text
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingFontSize((p) => !p)}
+                        className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      >
+                        Change
+                      </button>
+                    </div>
+
+                    {editingFontSize && (
+                      <div className="flex items-center gap-2 pt-2 border-t border-[#2b3245]">
+                        {[12, 13, 14, 16, 18].map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => {
+                              void updatePrefs({ editorFontSize: sz });
+                              setEditingFontSize(false);
+                            }}
+                            className={`px-3 py-1 rounded text-xs font-mono cursor-pointer ${
+                              preferences.editorFontSize === sz
+                                ? 'bg-[#4b7beb] text-white'
+                                : 'bg-[#14171f] text-[#a0a8b9] hover:text-white'
+                            }`}
+                          >
+                            {sz} px
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Interface density</h3>
+                      <p className="text-xs text-[#878fa1] mt-1 capitalize">
+                        {preferences.interfaceDensity} ·{' '}
+                        {preferences.interfaceDensity === 'comfortable'
+                          ? 'Balanced spacing for everyday use'
+                          : 'Compact higher-density rows'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updatePrefs({
+                          interfaceDensity:
+                            preferences.interfaceDensity === 'comfortable'
+                              ? 'compact'
+                              : 'comfortable',
+                        })
+                      }
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Change
+                    </button>
+                  </div>
+
+                  <div>
+                    <p className="text-xs text-[#878fa1] mb-2">Preview</p>
+                    <pre
+                      style={{ fontSize: `${preferences.editorFontSize}px` }}
+                      className={`p-4 rounded-xl border font-mono leading-relaxed overflow-x-auto ${
+                        preferences.theme === 'light'
+                          ? 'bg-white text-slate-900 border-slate-300'
+                          : 'bg-[#14171f] text-[#e5e7eb] border-[#2b3245]'
+                      }`}
+                    >
+                      {`143  CAmount CalculatePackageFee(const Package& package) {\n144    if (package.empty()) return 0;\n145  }`}
+                    </pre>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* TAB 5: KEYBINDINGS */}
+            {activeTab === 'keybindings' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Keybindings</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    Use familiar shortcuts to move through your workspace. Click any row to rebind.
+                  </p>
+                </div>
+
+                <input
+                  type="text"
+                  value={keybindingSearch}
+                  onChange={(e) => setKeybindingSearch(e.target.value)}
+                  placeholder="Search keybindings..."
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#1f2430] border border-[#2b3548] text-sm text-white placeholder-[#878fa1] focus:outline-none focus:border-[#598cf2]"
+                />
+
+                <div className="rounded-xl bg-[#1f2430] border border-[#2b3245] divide-y divide-[#222938]">
+                  {effectiveKeybindings
+                    .filter(
+                      (kb) =>
+                        !keybindingSearch.trim() ||
+                        kb.label.toLowerCase().includes(keybindingSearch.toLowerCase()) ||
+                        kb.shortcut.toLowerCase().includes(keybindingSearch.toLowerCase())
+                    )
+                    .map((kb) => (
+                      <button
+                        key={kb.id}
+                        type="button"
+                        onClick={() => setRebindingId(kb.id)}
+                        className="w-full px-5 py-3 flex items-center justify-between text-xs sm:text-sm hover:bg-[#252b3a] transition-colors cursor-pointer"
+                      >
+                        <span className="text-white">{kb.label}</span>
+                        <span className="font-mono text-[#a0a8b9]">
+                          {rebindingId === kb.id ? 'Press new key combo (Esc to cancel)...' : kb.shortcut}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void updatePrefs({ keybindingsJson: '{}' })}
+                  className="px-4 py-2 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                >
+                  Reset to defaults
+                </button>
+              </>
+            )}
+
+            {/* TAB 6: PRIVACY AND DATA */}
+            {activeTab === 'privacy' && (
+              <>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Privacy and data</h2>
+                  <p className="text-sm text-[#878fa1] mt-1">
+                    Control what leaves this device. Your source code and conversations are never sent silently.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Telemetry</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        No silent telemetry of source code or conversations.
+                      </p>
+                      <p className="text-xs text-emerald-400 mt-1">Off</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPrivacyModal('telemetry')}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Review
+                    </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Cloud model requests</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        Always explicit, using the API key you provide.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPrivacyModal('cloud')}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Review
+                    </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-white">Local data</h3>
+                      <p className="text-xs text-[#878fa1] mt-1">
+                        Repository indexes and session history are stored on this device.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void loadAll();
+                        setPrivacyModal('local');
+                      }}
+                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">You stay in control</h4>
+                    <p className="text-xs text-[#878fa1] mt-1">
+                      Clearing local data never deletes your repositories or source files.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearOpen(true)}
+                    className="px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-rose-950/50 border border-[#2b3245] hover:border-rose-700/70 text-xs font-medium text-white cursor-pointer"
+                  >
+                    Clear local history...
+                  </button>
+                </div>
+              </>
+            )}
+
+            <p className="pt-6 text-xs text-[#878fa1]">
+              Changes apply to this device unless stated otherwise.
+            </p>
+          </div>
+        </main>
+      </div>
+
+      {/* MODALS */}
+      {/* 1. Edit / Add LLM Provider Modal */}
+      {editingLlm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure LLM Provider"
+        >
+          <div className="w-full max-w-lg bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold capitalize">Configure {editingLlm}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingLlm(null)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="llm-endpoint-input"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5"
+              >
+                Endpoint URL
+              </label>
+              <input
+                id="llm-endpoint-input"
+                type="text"
+                value={llmEndpointInput}
+                onChange={(e) => setLlmEndpointInput(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+              />
+            </div>
+
+            {editingLlm !== 'ollama' && (
+              <div>
+                <label
+                  htmlFor="llm-api-key-input"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5"
+                >
+                  API Key
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="llm-api-key-input"
+                    type={llmShowSecret ? 'text' : 'password'}
+                    value={llmApiKeyInput}
+                    onChange={(e) => setLlmApiKeyInput(e.target.value)}
+                    placeholder="Paste live API key"
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle API key visibility"
+                    onClick={() => setLlmShowSecret((p) => !p)}
+                    className="absolute right-3 text-[#878fa1] hover:text-white cursor-pointer"
+                  >
+                    {llmShowSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleTestAndLoadLlmModels()}
+                disabled={llmTesting}
+                className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium flex items-center gap-2 cursor-pointer"
+              >
+                {llmTesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Verify &amp; Fetch Models</span>
+              </button>
+            </div>
+
+            {llmModels.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5">
+                  Model
+                </label>
+                <select
+                  aria-label="Select verified LLM model"
+                  value={llmSelectedModel}
+                  onChange={(e) => setLlmSelectedModel(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+                >
+                  {llmModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {llmError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-2 text-rose-300 text-xs"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{llmError}</span>
+              </div>
+            )}
+
+            <div className="pt-2 flex items-center justify-between">
+              {getLlmDisplayRecord(editingLlm) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = getLlmDisplayRecord(editingLlm);
+                    if (rec) void handleRemoveLlmProvider(rec);
+                  }}
+                  className="px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-950/40 cursor-pointer"
+                >
+                  Disconnect
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingLlm(null)}
+                  className="px-4 py-2 rounded-lg bg-[#14171f] text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveLlmConfig()}
+                  className="px-5 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-xs font-semibold cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Manage Git Account Modal */}
+      {managingGitRecord && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Git Account"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold capitalize">Manage {managingGitRecord.provider}</h3>
+              <button
+                type="button"
+                onClick={() => setManagingGitRecord(null)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1 text-[#d1d5db]">
+              <p>Username: @{managingGitRecord.username}</p>
+              <p className="font-mono text-xs text-[#878fa1]">
+                Instance: {managingGitRecord.instanceUrl}
+              </p>
+              <p className="text-xs text-[#878fa1]">
+                Auth method: {managingGitRecord.authMethod.toUpperCase()}
+              </p>
+            </div>
+            <div className="flex items-center justify-between pt-3 border-t border-[#2b3245]">
+              <button
+                type="button"
+                onClick={() => void handleDisconnectGitAccount(managingGitRecord)}
+                className="px-4 py-2 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-300 text-xs font-semibold cursor-pointer"
+              >
+                Disconnect Account
+              </button>
+              <button
+                type="button"
+                onClick={() => setManagingGitRecord(null)}
+                className="px-4 py-2 rounded-lg bg-[#252b3a] text-xs cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Permissions Modal */}
+      {showPermissionsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Repository permissions"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#598cf2]" />
+                <span>Repository Permissions</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPermissionsModal(false)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[#a0a8b9]">
+              Tokens are stored strictly in Bankai&apos;s AES-256-GCM encrypted vault. Bankai uses
+              tokens solely to inspect user identity, clone private repos, and read repository context—never publishing AI text automatically.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Voice Partner Style Modal */}
+      {showStyleModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Partner style"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Choose Partner Style</h3>
+              <button
+                type="button"
+                onClick={() => setShowStyleModal(false)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {(['teach', 'critical', 'peer'] as PartnerMode[]).map((style) => (
+              <button
+                key={style}
+                type="button"
+                onClick={() => {
+                  void updatePrefs({ partnerDefaultMode: style });
+                  setShowStyleModal(false);
+                }}
+                className={`w-full p-3 rounded-xl border text-left capitalize cursor-pointer ${
+                  preferences.partnerDefaultMode === style
+                    ? 'bg-[#2a406c] border-[#4b7beb] text-white'
+                    : 'bg-[#14171f] border-[#2b3245] text-[#d1d5db]'
+                }`}
+              >
+                <p className="font-semibold text-sm">{style} mode</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Audio Devices Modal */}
+      {showAudioDevicesModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Audio devices"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Configure Audio Devices</h3>
+              <button
+                type="button"
+                onClick={() => setShowAudioDevicesModal(false)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  void updatePrefs({ audioInputDevice: 'System microphone' });
+                  setShowAudioDevicesModal(false);
+                }}
+                className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left cursor-pointer"
+              >
+                System microphone (default)
+              </button>
+              {enumeratedInputs.map((d, idx) => {
+                const label = d.label || `Microphone ${idx + 1}`;
+                return (
+                  <button
+                    key={d.deviceId || idx}
+                    type="button"
+                    onClick={() => {
+                      void updatePrefs({ audioInputDevice: label });
+                      setShowAudioDevicesModal(false);
+                    }}
+                    className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. Voice Shortcut Modal */}
+      {showShortcutModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Activation shortcut"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Voice Activation Shortcut</h3>
+              <button
+                type="button"
+                onClick={() => setShowShortcutModal(false)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {['Hold Space', 'Ctrl + Shift + V', 'Alt + M'].map((sc) => (
+                <button
+                  key={sc}
+                  type="button"
+                  onClick={() => {
+                    void updatePrefs({ pushToTalkShortcut: sc });
+                    setShowShortcutModal(false);
+                  }}
+                  className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left font-mono cursor-pointer"
+                >
+                  {sc}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-xs text-[#d1d5db] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={preferences.micOffByDefault}
+                onChange={(e) => void updatePrefs({ micOffByDefault: e.target.checked })}
+              />
+              <span>Keep microphone off by default on startup</span>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Privacy Review / Local Data Stats Modals */}
+      {privacyModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Privacy details"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">
+                {privacyModal === 'telemetry'
+                  ? 'Telemetry Audit'
+                  : privacyModal === 'cloud'
+                  ? 'Cloud Model Requests'
+                  : 'Local SQLite Data'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPrivacyModal(null)}
+                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {privacyModal === 'telemetry' && (
+              <p className="text-[#a0a8b9]">
+                Bankai transmits zero analytics, crash reports, or source telemetry. All telemetry collectors are permanently disabled.
+              </p>
+            )}
+            {privacyModal === 'cloud' && (
+              <p className="text-[#a0a8b9]">
+                Model prompts are sent solely when you click Test connection or Send in AI Partner, targeting:{' '}
+                <span className="font-mono text-white">
+                  {activeLlmConfig?.endpointUrl || 'No cloud endpoint active'}
+                </span>
+                .
+              </p>
+            )}
+            {privacyModal === 'local' && localStats && (
+              <div className="space-y-1.5 font-mono text-xs text-[#d1d5db] bg-[#14171f] p-3 rounded-xl border border-[#2b3245]">
+                <p>Projects saved: {localStats.projectCount}</p>
+                <p>Activity records: {localStats.activityCount}</p>
+                <p>Indexed files: {localStats.indexedFileCount}</p>
+                <p>Indexed AST symbols: {localStats.indexedSymbolCount}</p>
+                <p>Chat sessions: {localStats.chatSessionCount}</p>
+                <p>Chat messages: {localStats.chatMessageCount}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 8. Clear Local History Confirmation */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Clear local history confirmation"
+        >
+          <div className="w-full max-w-md bg-[#1f2430] border border-rose-800/70 rounded-2xl p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-white">Clear local history?</h3>
+            <p className="text-xs sm:text-sm text-[#a0a8b9]">
+              This removes cached code indexes, activity timeline entries, open tabs, and AI Partner
+              chat history from SQLite. Your cloned repositories and source files on disk are never
+              deleted.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isClearingHistory}
+                onClick={() => setConfirmClearOpen(false)}
+                className="px-4 py-2 rounded-lg bg-[#14171f] text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isClearingHistory}
+                onClick={() => void handleConfirmClearLocalHistory()}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                {isClearingHistory ? 'Clearing...' : 'Confirm Clear History'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
