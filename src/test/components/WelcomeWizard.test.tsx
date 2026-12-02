@@ -6,7 +6,7 @@ describe('WelcomeWizard (TDD)', () => {
   it('renders Step 1 with welcome headline and feature cards', () => {
     render(<WelcomeWizard onComplete={() => {}} />);
 
-    expect(screen.getByText(/WELCOME TO OSCE/i)).toBeInTheDocument();
+    expect(screen.getByText(/WELCOME TO BANKAI/i)).toBeInTheDocument();
     expect(screen.getByText(/Understand deeply\. Contribute accountably\./i)).toBeInTheDocument();
     expect(screen.getByText(/Explore the project/i)).toBeInTheDocument();
     expect(screen.getByText(/Learn with a partner/i)).toBeInTheDocument();
@@ -84,6 +84,6 @@ describe('WelcomeWizard (TDD)', () => {
     const backBtn = screen.getByRole('button', { name: /Back/i });
     fireEvent.click(backBtn);
 
-    expect(screen.getByText(/WELCOME TO OSCE/i)).toBeInTheDocument();
+    expect(screen.getByText(/WELCOME TO BANKAI/i)).toBeInTheDocument();
   });
 });
