@@ -1,13 +1,21 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
 import type { ActivityTab } from "./components/common/ActivityBar";
 import { WelcomeWizard } from "./components/setup/WelcomeWizard";
 import { ProjectLauncher } from "./components/launcher/ProjectLauncher";
 import { Workspace } from "./components/workspace/Workspace";
+import {
+  DEFAULT_APP_PREFERENCES,
+  SettingsPage,
+  SettingsTab,
+} from "./components/settings/SettingsPage";
 import type { VerifiedLlmConfig } from "./components/setup/Step3AiProvider";
 import type { GitAccountProfile } from "./features/git-providers";
 import { backendApi, isTauriRuntime } from "./features/backend/tauriApi";
-import type { ContributionProfileRecord, ProjectRecord } from "./features/backend/types";
+import type {
+  AppPreferencesRecord,
+  ContributionProfileRecord,
+  ProjectRecord,
+} from "./features/backend/types";
 
 type AppViewMode = "wizard" | "launcher" | "workspace";
 
@@ -18,22 +26,50 @@ export function App() {
   const [activeProfile, setActiveProfile] = useState<ContributionProfileRecord | null>(null);
   const [connectedGitAccount, setConnectedGitAccount] = useState<GitAccountProfile | null>(null);
   const [activeLlmConfig, setActiveLlmConfig] = useState<VerifiedLlmConfig | null>(null);
+  const [preferences, setPreferences] = useState<AppPreferencesRecord>(DEFAULT_APP_PREFERENCES);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("llm");
+  const [openAiPanelSeq, setOpenAiPanelSeq] = useState(0);
 
-  // Restore SQLite onboarding/project state automatically inside Tauri desktop runtime
+  // Sync active theme attribute to root element for CSS variable overrides
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme;
+  }, [preferences.theme]);
+
+  // Global Ctrl + , shortcut for Settings outside Workspace (Workspace also handles it)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setIsSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Restore SQLite onboarding/project/preferences state automatically inside Tauri desktop runtime
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
     void (async () => {
       try {
-        const [projects, gitAccounts, llmProviders] = await Promise.all([
+        const [projects, gitAccounts, llmProviders, savedPreferences] = await Promise.all([
           backendApi.listRecentProjects(),
           backendApi.listGitAccounts(),
           backendApi.listLlmProviders(),
+          backendApi.getAppPreferences().catch(() => null),
         ]);
+
+        if (savedPreferences) {
+          setPreferences(savedPreferences);
+        }
 
         if (gitAccounts.length > 0) {
           const primary = gitAccounts[0];
+          const decryptedToken = primary.secretRef
+            ? (await backendApi.getSecret(primary.secretRef).catch(() => null)) || ""
+            : "";
           setConnectedGitAccount({
             id: primary.id,
             provider: primary.provider,
@@ -43,7 +79,7 @@ export function App() {
             displayName: primary.displayName || primary.username,
             email: primary.email || undefined,
             avatarUrl: primary.avatarUrl || undefined,
-            token: "",
+            token: decryptedToken,
             scopes: JSON.parse(primary.scopesJson || "[]"),
             connectedAt: new Date(primary.connectedAt).toISOString(),
           });
@@ -51,10 +87,13 @@ export function App() {
 
         if (llmProviders.length > 0) {
           const primaryLlm = llmProviders[0];
+          const decryptedKey = primaryLlm.secretRef
+            ? (await backendApi.getSecret(primaryLlm.secretRef).catch(() => null)) || ""
+            : "";
           setActiveLlmConfig({
             provider: primaryLlm.provider,
             endpointUrl: primaryLlm.endpointUrl,
-            apiKey: "",
+            apiKey: decryptedKey,
             selectedModel: primaryLlm.selectedModel,
             explanationModel: primaryLlm.explanationModel,
             voicePartnerMode: primaryLlm.voicePartnerMode,
@@ -77,6 +116,10 @@ export function App() {
 
     void (async () => {
       try {
+        const secretRef = `vault:git:${account.provider}:${account.username}`;
+        if (account.token) {
+          await backendApi.saveSecret(secretRef, account.token);
+        }
         await backendApi.saveGitAccount({
           id: account.id,
           provider: account.provider,
@@ -87,7 +130,7 @@ export function App() {
           avatarUrl: account.avatarUrl || null,
           authMethod: account.authMethod,
           scopesJson: JSON.stringify(account.scopes || []),
-          secretRef: `vault:git:${account.provider}:${account.username}`,
+          secretRef,
           isDefault: true,
           connectedAt: Date.now(),
         });
@@ -110,6 +153,10 @@ export function App() {
 
     void (async () => {
       try {
+        const secretRef = config.apiKey ? `vault:llm:${config.provider}` : null;
+        if (secretRef && config.apiKey) {
+          await backendApi.saveSecret(secretRef, config.apiKey);
+        }
         await backendApi.saveLlmProvider({
           id: "",
           provider: config.provider,
@@ -118,7 +165,7 @@ export function App() {
           explanationModel: config.explanationModel,
           voicePartnerMode: config.voicePartnerMode,
           voiceSupported: config.voiceSupported,
-          secretRef: config.apiKey ? `vault:llm:${config.provider}` : null,
+          secretRef,
           isDefault: true,
           lastVerifiedAt: Date.now(),
         });
@@ -157,121 +204,78 @@ export function App() {
     }
   };
 
-  const renderSettingsModal = () => {
-    if (!isSettingsOpen) return null;
-    return (
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-      >
-        <div className="w-full max-w-lg bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl text-white">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold">Bankai Settings</h2>
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(false)}
-              className="p-1.5 rounded-lg text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
-              aria-label="Close settings"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="space-y-4 text-sm">
-            <div className="p-4 rounded-xl bg-[#14171f] border border-[#2b3245]">
-              <p className="text-xs uppercase tracking-wider text-[#878fa1] font-semibold mb-1">
-                Git Account
-              </p>
-              {connectedGitAccount ? (
-                <p className="text-white">
-                  {connectedGitAccount.provider} (@{connectedGitAccount.username})
-                </p>
-              ) : (
-                <p className="text-[#878fa1]">No Git account connected</p>
-              )}
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#14171f] border border-[#2b3245]">
-              <p className="text-xs uppercase tracking-wider text-[#878fa1] font-semibold mb-1">
-                AI Provider
-              </p>
-              {activeLlmConfig ? (
-                <p className="text-white">
-                  {activeLlmConfig.provider} · {activeLlmConfig.selectedModel}
-                </p>
-              ) : (
-                <p className="text-[#878fa1]">No AI provider configured</p>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-6 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                setIsSettingsOpen(false);
-                setViewMode("wizard");
-              }}
-              className="px-4 py-2 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-sm font-medium cursor-pointer"
-            >
-              Reconfigure Accounts & LLM
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(false)}
-              className="px-5 py-2 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-sm font-semibold cursor-pointer"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+  const openSettings = (tab: SettingsTab = "llm") => {
+    setSettingsTab(tab);
+    setIsSettingsOpen(true);
   };
+
+  if (isSettingsOpen) {
+    const backLabel =
+      viewMode === "workspace"
+        ? "Back to workspace"
+        : viewMode === "launcher"
+        ? "Back to launcher"
+        : "Back to setup";
+
+    return (
+      <SettingsPage
+        initialTab={settingsTab}
+        backLabel={backLabel}
+        activeLlmConfig={activeLlmConfig}
+        connectedGitAccount={connectedGitAccount}
+        preferences={preferences}
+        onBack={() => setIsSettingsOpen(false)}
+        onTryVoicePartner={() => {
+          setIsSettingsOpen(false);
+          if (activeProject) {
+            setViewMode("workspace");
+            setOpenAiPanelSeq((s) => s + 1);
+          }
+        }}
+        onLlmConfigUpdated={(config) => setActiveLlmConfig(config)}
+        onGitAccountUpdated={(account) => setConnectedGitAccount(account)}
+        onPreferencesUpdated={(nextPrefs) => setPreferences(nextPrefs)}
+        onLocalHistoryCleared={() =>
+          setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: 0 } : prev))
+        }
+      />
+    );
+  }
 
   if (viewMode === "wizard") {
     return (
-      <>
-        <WelcomeWizard
-          onComplete={(project) => void handleLaunchProject(project)}
-          onGitAccountConnected={handleGitConnected}
-          onLlmProviderVerified={handleLlmVerified}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
-        {renderSettingsModal()}
-      </>
+      <WelcomeWizard
+        onComplete={(project) => void handleLaunchProject(project)}
+        onGitAccountConnected={handleGitConnected}
+        onLlmProviderVerified={handleLlmVerified}
+        onOpenSettings={() => openSettings("llm")}
+      />
     );
   }
 
   if (viewMode === "launcher" || !activeProject) {
     return (
-      <>
-        <ProjectLauncher
-          onLaunchProject={(project, initialTab) => void handleLaunchProject(project, initialTab)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
-        {renderSettingsModal()}
-      </>
+      <ProjectLauncher
+        onLaunchProject={(project, initialTab) => void handleLaunchProject(project, initialTab)}
+        onOpenSettings={() => openSettings("llm")}
+      />
     );
   }
 
   return (
-    <>
-      <Workspace
-        project={activeProject}
-        profile={activeProfile}
-        initialTab={activeTab}
-        llmConfig={activeLlmConfig}
-        onOpenProject={() => setViewMode("launcher")}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onProjectSymbolCountChange={(count) =>
-          setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
-        }
-      />
-      {renderSettingsModal()}
-    </>
+    <Workspace
+      project={activeProject}
+      profile={activeProfile}
+      initialTab={activeTab}
+      llmConfig={activeLlmConfig}
+      preferences={preferences}
+      openAiPanelSeq={openAiPanelSeq}
+      onOpenProject={() => setViewMode("launcher")}
+      onOpenSettings={() => openSettings("llm")}
+      onProjectSymbolCountChange={(count) =>
+        setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
+      }
+    />
   );
 }
 
