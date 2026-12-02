@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowRight, FolderGit2, BookOpen, ShieldCheck, Lock, Shield } from 'lucide-react';
-import { OsceLogo } from '@/components/common/BrandIcons';
+import { BankaiLogo } from '@/components/common/BrandIcons';
 
 interface Step1Props {
   onNext: () => void;
@@ -12,15 +12,13 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
+          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
           <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
-            <OsceLogo className="w-5 h-5 text-[#598cf2]" />
+            <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xl font-bold tracking-tight text-white">OSCE</span>
-            <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-2">
-              CONTRIBUTOR WORKSPACE
-            </span>
-          </div>
+          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+            CONTRIBUTOR WORKSPACE
+          </span>
         </div>
 
         <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs font-medium text-[#878fa1]">
@@ -35,7 +33,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
           {/* Left Column: Heading, Subtitle, Description, CTA */}
           <div className="lg:col-span-7 flex flex-col justify-center">
             <p className="text-xs font-bold tracking-widest text-[#598cf2] uppercase mb-4">
-              WELCOME TO OSCE
+              WELCOME TO BANKAI
             </p>
 
             <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-bold text-white leading-[1.12] tracking-tight mb-4">
@@ -64,7 +62,7 @@ export const Step1Welcome: React.FC<Step1Props> = ({ onNext }) => {
 
             <div className="flex items-center gap-2 text-xs sm:text-sm text-[#878fa1]">
               <Shield className="w-4 h-4 text-[#878fa1]" />
-              <span>No OSCE account required. Connect services on your terms.</span>
+              <span>No Bankai account required. Connect services on your terms.</span>
             </div>
           </div>
 
