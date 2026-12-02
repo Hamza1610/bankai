@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
+const MIGRATION_002: &str = include_str!("../migrations/002_preferences.sql");
 
 pub fn current_time_ms() -> i64 {
     SystemTime::now()
@@ -193,6 +194,33 @@ pub struct TestRunRecord {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPreferencesRecord {
+    pub theme: String,
+    pub editor_font_size: i64,
+    pub interface_density: String,
+    pub partner_default_mode: String,
+    pub voice_guidance_enabled: bool,
+    pub mic_off_by_default: bool,
+    pub audio_input_device: String,
+    pub audio_output_device: String,
+    pub push_to_talk_shortcut: String,
+    pub keybindings_json: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDataStatsRecord {
+    pub project_count: i64,
+    pub activity_count: i64,
+    pub indexed_file_count: i64,
+    pub indexed_symbol_count: i64,
+    pub chat_session_count: i64,
+    pub chat_message_count: i64,
+}
+
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -264,6 +292,25 @@ impl Database {
                 params!["001_initial", current_time_ms()],
             )
             .map_err(|e| format!("Failed to record 001_initial migration: {e}"))?;
+        }
+
+        let m002_applied: Option<String> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = '002_preferences'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check 002_preferences migration: {e}"))?;
+
+        if m002_applied.is_none() {
+            conn.execute_batch(MIGRATION_002)
+                .map_err(|e| format!("Failed to apply 002_preferences migration: {e}"))?;
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params!["002_preferences", current_time_ms()],
+            )
+            .map_err(|e| format!("Failed to record 002_preferences migration: {e}"))?;
         }
 
         Ok(())
@@ -1281,6 +1328,172 @@ impl Database {
             Ok(out)
         })
     }
+
+    pub fn delete_git_account(&self, account_id: &str) -> Result<Option<String>, String> {
+        self.with_conn(|conn| {
+            let secret_ref: Option<String> = conn
+                .query_row(
+                    "SELECT secret_ref FROM git_accounts WHERE id = ?1",
+                    params![account_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to look up git account secret_ref: {e}"))?;
+
+            conn.execute("DELETE FROM git_accounts WHERE id = ?1", params![account_id])
+                .map_err(|e| format!("Failed to delete git account: {e}"))?;
+            Ok(secret_ref)
+        })
+    }
+
+    pub fn delete_llm_provider(&self, provider_id: &str) -> Result<Option<String>, String> {
+        self.with_conn(|conn| {
+            let secret_ref: Option<String> = conn
+                .query_row(
+                    "SELECT secret_ref FROM llm_providers WHERE id = ?1",
+                    params![provider_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("Failed to look up llm provider secret_ref: {e}"))?
+                .flatten();
+
+            conn.execute("DELETE FROM llm_providers WHERE id = ?1", params![provider_id])
+                .map_err(|e| format!("Failed to delete llm provider: {e}"))?;
+            Ok(secret_ref)
+        })
+    }
+
+    pub fn get_app_preferences(&self) -> Result<AppPreferencesRecord, String> {
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT theme, editor_font_size, interface_density, partner_default_mode,
+                            voice_guidance_enabled, mic_off_by_default, audio_input_device,
+                            audio_output_device, push_to_talk_shortcut, keybindings_json, updated_at
+                     FROM app_preferences WHERE id = 1",
+                    [],
+                    |row| {
+                        Ok(AppPreferencesRecord {
+                            theme: row.get(0)?,
+                            editor_font_size: row.get(1)?,
+                            interface_density: row.get(2)?,
+                            partner_default_mode: row.get(3)?,
+                            voice_guidance_enabled: row.get::<_, i64>(4)? != 0,
+                            mic_off_by_default: row.get::<_, i64>(5)? != 0,
+                            audio_input_device: row.get(6)?,
+                            audio_output_device: row.get(7)?,
+                            push_to_talk_shortcut: row.get(8)?,
+                            keybindings_json: row.get(9)?,
+                            updated_at: row.get(10)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|e| format!("Failed to read app_preferences: {e}"))?;
+
+            Ok(row.unwrap_or_else(|| AppPreferencesRecord {
+                theme: "dark".to_string(),
+                editor_font_size: 13,
+                interface_density: "comfortable".to_string(),
+                partner_default_mode: "teach".to_string(),
+                voice_guidance_enabled: true,
+                mic_off_by_default: true,
+                audio_input_device: "System microphone".to_string(),
+                audio_output_device: "System speakers".to_string(),
+                push_to_talk_shortcut: "Hold Space".to_string(),
+                keybindings_json: "{}".to_string(),
+                updated_at: current_time_ms(),
+            }))
+        })
+    }
+
+    pub fn save_app_preferences(
+        &self,
+        prefs: AppPreferencesRecord,
+    ) -> Result<AppPreferencesRecord, String> {
+        let now = current_time_ms();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO app_preferences (
+                    id, theme, editor_font_size, interface_density, partner_default_mode,
+                    voice_guidance_enabled, mic_off_by_default, audio_input_device,
+                    audio_output_device, push_to_talk_shortcut, keybindings_json, updated_at
+                ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                ON CONFLICT(id) DO UPDATE SET
+                    theme = excluded.theme,
+                    editor_font_size = excluded.editor_font_size,
+                    interface_density = excluded.interface_density,
+                    partner_default_mode = excluded.partner_default_mode,
+                    voice_guidance_enabled = excluded.voice_guidance_enabled,
+                    mic_off_by_default = excluded.mic_off_by_default,
+                    audio_input_device = excluded.audio_input_device,
+                    audio_output_device = excluded.audio_output_device,
+                    push_to_talk_shortcut = excluded.push_to_talk_shortcut,
+                    keybindings_json = excluded.keybindings_json,
+                    updated_at = excluded.updated_at",
+                params![
+                    prefs.theme,
+                    prefs.editor_font_size.clamp(10, 28),
+                    prefs.interface_density,
+                    prefs.partner_default_mode,
+                    prefs.voice_guidance_enabled as i64,
+                    prefs.mic_off_by_default as i64,
+                    prefs.audio_input_device,
+                    prefs.audio_output_device,
+                    prefs.push_to_talk_shortcut,
+                    prefs.keybindings_json,
+                    now
+                ],
+            )
+            .map_err(|e| format!("Failed to save app_preferences: {e}"))?;
+
+            Ok(AppPreferencesRecord {
+                updated_at: now,
+                ..prefs
+            })
+        })
+    }
+
+    pub fn get_local_data_stats(&self) -> Result<LocalDataStatsRecord, String> {
+        self.with_conn(|conn| {
+            let count_table = |sql: &str| -> Result<i64, String> {
+                conn.query_row(sql, [], |r| r.get(0))
+                    .map_err(|e| format!("Failed counting records: {e}"))
+            };
+            Ok(LocalDataStatsRecord {
+                project_count: count_table("SELECT COUNT(*) FROM projects")?,
+                activity_count: count_table("SELECT COUNT(*) FROM activities")?,
+                indexed_file_count: count_table("SELECT COUNT(*) FROM indexed_files")?,
+                indexed_symbol_count: count_table("SELECT COUNT(*) FROM indexed_symbols")?,
+                chat_session_count: count_table("SELECT COUNT(*) FROM chat_sessions")?,
+                chat_message_count: count_table("SELECT COUNT(*) FROM chat_messages")?,
+            })
+        })
+    }
+
+    pub fn clear_local_history(&self) -> Result<(), String> {
+        self.with_conn(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Failed to start clear_local_history tx: {e}"))?;
+            tx.execute("DELETE FROM activities", [])
+                .map_err(|e| format!("Failed clearing activities: {e}"))?;
+            tx.execute("DELETE FROM chat_sessions", [])
+                .map_err(|e| format!("Failed clearing chat sessions: {e}"))?;
+            tx.execute("DELETE FROM indexed_files", [])
+                .map_err(|e| format!("Failed clearing indexed files: {e}"))?;
+            tx.execute("DELETE FROM test_runs", [])
+                .map_err(|e| format!("Failed clearing test runs: {e}"))?;
+            tx.execute("DELETE FROM open_tabs", [])
+                .map_err(|e| format!("Failed clearing open tabs: {e}"))?;
+            tx.execute("UPDATE projects SET ast_symbol_count = 0", [])
+                .map_err(|e| format!("Failed resetting project symbol count: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Failed committing clear_local_history: {e}"))?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1379,5 +1592,47 @@ mod tests {
         // Invalid activity tone must be rejected
         let bad_activity = db.record_activity(Some(&proj.id), "project_opened", "Title", None, "purple");
         assert!(bad_activity.is_err());
+    }
+
+    #[test]
+    fn persists_preferences_and_clears_local_history_safely() {
+        let db = Database::open_in_memory().expect("db");
+        let defaults = db.get_app_preferences().expect("defaults");
+        assert_eq!(defaults.theme, "dark");
+        assert_eq!(defaults.editor_font_size, 13);
+
+        let updated = db
+            .save_app_preferences(AppPreferencesRecord {
+                theme: "light".into(),
+                editor_font_size: 16,
+                ..defaults
+            })
+            .expect("save prefs");
+        assert_eq!(updated.theme, "light");
+        assert_eq!(db.get_app_preferences().unwrap().editor_font_size, 16);
+
+        let proj = db
+            .upsert_project("bitcoin/bitcoin", "/tmp/btc", None, Some("github"), true, Some("master"))
+            .expect("project");
+        db.record_activity(Some(&proj.id), "project_opened", "Opened", None, "neutral")
+            .expect("activity");
+        let sess = db
+            .create_chat_session(&proj.id, "Session", "teach", None, None, None)
+            .expect("session");
+        db.append_chat_message(&sess.id, "user", "teach", None, "Hi", "[]", vec![])
+            .expect("msg");
+
+        let stats_before = db.get_local_data_stats().expect("stats before");
+        assert_eq!(stats_before.project_count, 1);
+        assert_eq!(stats_before.activity_count, 1);
+        assert_eq!(stats_before.chat_session_count, 1);
+
+        db.clear_local_history().expect("clear history");
+        let stats_after = db.get_local_data_stats().expect("stats after");
+        // Repositories stay untouched, while indexes, chats, and activities clear cleanly
+        assert_eq!(stats_after.project_count, 1);
+        assert_eq!(stats_after.activity_count, 0);
+        assert_eq!(stats_after.chat_session_count, 0);
+        assert_eq!(stats_after.chat_message_count, 0);
     }
 }
