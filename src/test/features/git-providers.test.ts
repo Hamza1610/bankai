@@ -102,6 +102,24 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
       }
     });
 
+    it('rejects wrong GitHub PAT (401 Unauthorized) and prevents connection', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Bad credentials' }));
+      });
+
+      try {
+        const res = await client.validateToken('ghp_wrong_token', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_CREDENTIALS');
+          expect(res.error.message).toContain('Bad credentials');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
     it('rejects HTML 200 responses instead of falling back to unknown username', async () => {
       const server = await startLocalForgeServer((_req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -113,24 +131,6 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
         expect(res.isValid).toBe(false);
         if (!res.isValid) {
           expect(res.error.code).toBe('INVALID_INSTANCE_URL');
-        }
-      } finally {
-        await server.close();
-      }
-    });
-
-    it('returns INVALID_CREDENTIALS on real 401 response', async () => {
-      const server = await startLocalForgeServer((_req, res) => {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ message: 'Bad credentials' }));
-      });
-
-      try {
-        const res = await client.validateToken('ghp_bad', server.url);
-        expect(res.isValid).toBe(false);
-        if (!res.isValid) {
-          expect(res.error.code).toBe('INVALID_CREDENTIALS');
-          expect(res.error.message).toContain('Bad credentials');
         }
       } finally {
         await server.close();
@@ -149,6 +149,14 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
 
   describe('GitLabClient (Real HTTP)', () => {
     const client = new GitLabClient();
+
+    it('returns INVALID_CREDENTIALS for empty token', async () => {
+      const res = await client.validateToken('');
+      expect(res.isValid).toBe(false);
+      if (!res.isValid) {
+        expect(res.error.code).toBe('INVALID_CREDENTIALS');
+      }
+    });
 
     it('validates token against GitLab instance with PRIVATE-TOKEN header and real token scopes', async () => {
       let privateTokenHeader: string | string[] | undefined;
@@ -187,12 +195,64 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
         await server.close();
       }
     });
+
+    it('rejects wrong GitLab PAT (401 Unauthorized) and prevents connection', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: '401 Unauthorized' }));
+      });
+
+      try {
+        const res = await client.validateToken('glpat_invalid_token', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_CREDENTIALS');
+          expect(res.error.message).toContain('401 Unauthorized');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('rejects HTML 200 responses from misconfigured GitLab instance URL', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body>Not GitLab</body></html>');
+      });
+
+      try {
+        const res = await client.validateToken('glpat_token', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_INSTANCE_URL');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('returns NETWORK_ERROR when GitLab instance is unreachable', async () => {
+      const deadUrl = await getClosedUrl();
+      const res = await client.validateToken('glpat_token', deadUrl);
+      expect(res.isValid).toBe(false);
+      if (!res.isValid) {
+        expect(res.error.code).toBe('NETWORK_ERROR');
+      }
+    });
   });
 
-  describe('ForgejoClient (Real HTTP)', () => {
+  describe('ForgejoClient / Gitea (Real HTTP)', () => {
     const client = new ForgejoClient();
 
-    it('validates token against Forgejo /api/v1/user with Authorization: token header', async () => {
+    it('returns INVALID_CREDENTIALS for empty token', async () => {
+      const res = await client.validateToken('  ');
+      expect(res.isValid).toBe(false);
+      if (!res.isValid) {
+        expect(res.error.code).toBe('INVALID_CREDENTIALS');
+      }
+    });
+
+    it('validates token against Forgejo / Gitea /api/v1/user with Authorization: token header', async () => {
       let authHeader: string | undefined;
 
       const server = await startLocalForgeServer((req, res) => {
@@ -225,6 +285,41 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
       }
     });
 
+    it('rejects wrong Forgejo / Gitea PAT (401 Unauthorized) and prevents connection', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'token is required or invalid' }));
+      });
+
+      try {
+        const res = await client.validateToken('forgejo_bad_pat', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_CREDENTIALS');
+          expect(res.error.message).toContain('token is required or invalid');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('rejects 403 Forbidden Forgejo / Gitea PAT with INVALID_CREDENTIALS', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'insufficient scope' }));
+      });
+
+      try {
+        const res = await client.validateToken('forgejo_limited_pat', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_CREDENTIALS');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
     it('handles 404 with custom INVALID_INSTANCE_URL error message', async () => {
       const server = await startLocalForgeServer((_req, res) => {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -240,6 +335,32 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
         }
       } finally {
         await server.close();
+      }
+    });
+
+    it('rejects HTML 200 responses from wrong Forgejo / Gitea URL', async () => {
+      const server = await startLocalForgeServer((_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body>Wrong Server</body></html>');
+      });
+
+      try {
+        const res = await client.validateToken('token', server.url);
+        expect(res.isValid).toBe(false);
+        if (!res.isValid) {
+          expect(res.error.code).toBe('INVALID_INSTANCE_URL');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('returns NETWORK_ERROR when Forgejo / Gitea instance is closed', async () => {
+      const deadUrl = await getClosedUrl();
+      const res = await client.validateToken('token', deadUrl);
+      expect(res.isValid).toBe(false);
+      if (!res.isValid) {
+        expect(res.error.code).toBe('NETWORK_ERROR');
       }
     });
   });

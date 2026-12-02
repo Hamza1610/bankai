@@ -26,17 +26,19 @@ interface Step2Props {
   onNext: () => void;
   onBack: () => void;
   onAccountConnected?: (account: GitAccountProfile) => void;
+  providerBaseUrls?: Partial<Record<GitForgeType, string>>;
 }
 
 export const Step2GitAccount: React.FC<Step2Props> = ({
   onNext,
   onBack,
   onAccountConnected,
+  providerBaseUrls,
 }) => {
   const [selectedProvider, setSelectedProvider] = useState<GitForgeType>('github');
   const [authScreen, setAuthScreen] = useState<AuthScreenState>('select');
   const [lastAuthMethod, setLastAuthMethod] = useState<'pat' | 'oauth'>('pat');
-  const [instanceUrl, setInstanceUrl] = useState('');
+  const [instanceUrl, setInstanceUrl] = useState(providerBaseUrls?.github || '');
   const [isValidating, setIsValidating] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [connectedAccount, setConnectedAccount] = useState<GitAccountProfile | null>(null);
@@ -52,7 +54,10 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
   const handleProviderSelect = (id: GitForgeType) => {
     setSelectedProvider(id);
     setValidationError(null);
-    setInstanceUrl(id === 'forgejo' ? 'https://codeberg.org' : id === 'gitlab' ? 'https://gitlab.com' : '');
+    setInstanceUrl(
+      providerBaseUrls?.[id] ||
+        (id === 'forgejo' ? 'https://codeberg.org' : id === 'gitlab' ? 'https://gitlab.com' : '')
+    );
   };
 
   const getProviderName = () => {
@@ -75,7 +80,11 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
     setValidationError(null);
 
     try {
-      const targetUrl = activeUrl || instanceUrl.trim() || client.defaultInstanceUrl;
+      const targetUrl =
+        activeUrl ||
+        instanceUrl.trim() ||
+        providerBaseUrls?.[selectedProvider] ||
+        client.defaultInstanceUrl;
       const result = await client.validateToken(token, targetUrl);
 
       if (result.isValid) {
@@ -96,12 +105,11 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
         onAccountConnected?.(account);
         setAuthScreen('connected');
       } else {
+        // Stay on AccessTokenModal and display the validation error inline before connecting
         setValidationError(result.error.message);
-        setAuthScreen('failed');
       }
     } catch (err: any) {
       setValidationError(err.message || 'Failed to validate token.');
-      setAuthScreen('failed');
     } finally {
       setIsValidating(false);
     }
@@ -109,6 +117,7 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
 
   const handleDisconnect = () => {
     setConnectedAccount(null);
+    setValidationError(null);
     setAuthScreen('select');
   };
 
@@ -175,7 +184,10 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
       <ConnectionFailedCard
         errorMessage={validationError}
         retryLabel={lastAuthMethod === 'oauth' ? 'Use personal access token instead' : 'Try token again'}
-        onRetry={() => setAuthScreen('token')}
+        onRetry={() => {
+          setValidationError(null);
+          setAuthScreen('token');
+        }}
         onChangeProvider={() => {
           setValidationError(null);
           setAuthScreen('select');
@@ -191,9 +203,18 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
       <AccessTokenModal
         provider={selectedProvider}
         onConnect={handleTokenConnect}
-        onCancel={() => setAuthScreen('select')}
-        onSwitchToOAuth={() => setAuthScreen('review')}
+        onCancel={() => {
+          setValidationError(null);
+          setAuthScreen('select');
+        }}
+        onSwitchToOAuth={() => {
+          setValidationError(null);
+          setAuthScreen('review');
+        }}
         isValidating={isValidating}
+        serverError={validationError}
+        onClearError={() => setValidationError(null)}
+        initialInstanceUrl={providerBaseUrls?.[selectedProvider]}
       />
     );
   }
