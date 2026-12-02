@@ -206,3 +206,26 @@ export interface GitEnvironmentInfo {
   credentialHelper: string | null;
   connectedProviders: string[];
 }
+
+export interface AppPreferencesRecord {
+  theme: 'dark' | 'light';
+  editorFontSize: number;
+  interfaceDensity: 'comfortable' | 'compact';
+  partnerDefaultMode: PartnerMode;
+  voiceGuidanceEnabled: boolean;
+  micOffByDefault: boolean;
+  audioInputDevice: string;
+  audioOutputDevice: string;
+  pushToTalkShortcut: string;
+  keybindingsJson: string;
+  updatedAt: number;
+}
+
+export interface LocalDataStatsRecord {
+  projectCount: number;
+  activityCount: number;
+  indexedFileCount: number;
+  indexedSymbolCount: number;
+  chatSessionCount: number;
+  chatMessageCount: number;
+}
