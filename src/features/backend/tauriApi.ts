@@ -15,6 +15,9 @@ import type {
   GitAccountRecord,
   GitEnvironmentInfo,
   GitStatusEntry,
+  HostVerificationResult,
+  HttpProxyRequest,
+  HttpProxyResponse,
   IndexedSymbolRecord,
   IndexSummary,
   LlmProviderRecord,
@@ -365,5 +368,18 @@ export const backendApi = {
   clearLocalHistory(): Promise<void> {
     ensureTauri();
     return invoke('clear_local_history');
+  },
+
+  proxyHttpRequest(request: HttpProxyRequest): Promise<HttpProxyResponse> {
+    ensureTauri();
+    return invoke('proxy_http_request', { request });
+  },
+
+  verifyHostInBrowser(instanceUrl: string, userAgent?: string): Promise<HostVerificationResult> {
+    ensureTauri();
+    return invoke('verify_host_in_browser', {
+      instanceUrl,
+      userAgent: userAgent ?? null,
+    });
   },
 };
