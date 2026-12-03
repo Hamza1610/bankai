@@ -4,8 +4,15 @@ import { TopMenuBar } from '@/components/common/TopMenuBar';
 import { StatusBar } from '@/components/common/StatusBar';
 
 describe('Shell Components (TDD)', () => {
-  it('renders TopMenuBar with IDE menus and active repository', () => {
-    render(<TopMenuBar repo="bitcoin/bitcoin" />);
+  it('renders TopMenuBar with IDE menus and active repository without duplicate toolbar actions', () => {
+    render(
+      <TopMenuBar
+        repo="bitcoin/bitcoin"
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        onToggleAiPanel={() => {}}
+      />
+    );
 
     expect(screen.getByText('File')).toBeInTheDocument();
     expect(screen.getByText('Edit')).toBeInTheDocument();
@@ -15,6 +22,9 @@ describe('Shell Components (TDD)', () => {
     expect(screen.getByText('Terminal')).toBeInTheDocument();
     expect(screen.getByText('Help')).toBeInTheDocument();
     expect(screen.getByText('bitcoin/bitcoin')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Open project/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Settings$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Hide AI Partner panel/i })).toBeInTheDocument();
   });
 
   it('renders StatusBar with policy badge, index status, branch, and model', () => {
