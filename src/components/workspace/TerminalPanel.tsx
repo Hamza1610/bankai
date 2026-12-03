@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Maximize2,
+  Minimize2,
   Plus,
   Terminal as TerminalIcon,
   Trash2,
@@ -29,11 +31,15 @@ interface TerminalPanelProps {
   outputLogs: OutputLogEntry[];
   problems: WorkspaceProblem[];
   fontSizePx?: number;
+  heightPx?: number;
+  theme?: 'dark' | 'light';
+  isMaximized?: boolean;
   pendingCommand?: { command: string; seq: number } | null;
   clearSeq?: number;
   newTerminalSeq?: number;
   onSelectTab: (tab: BottomPanelTab) => void;
   onToggleCollapse: () => void;
+  onToggleMaximize?: () => void;
   onLog: (entry: Omit<OutputLogEntry, 'id' | 'timestamp'>) => void;
 }
 
@@ -44,11 +50,15 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   outputLogs,
   problems,
   fontSizePx = 13,
+  heightPx = 208,
+  theme = 'dark',
+  isMaximized = false,
   pendingCommand,
   clearSeq = 0,
   newTerminalSeq = 0,
   onSelectTab,
   onToggleCollapse,
+  onToggleMaximize,
   onLog,
 }) => {
   const [terminals, setTerminals] = useState<TerminalTabItem[]>([
@@ -77,11 +87,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     let fit: FitAddon;
     try {
       term = new Terminal({
-        theme: {
-          background: '#14171f',
-          foreground: '#e5e7eb',
-          cursor: '#598cf2',
-        },
+        theme:
+          theme === 'light'
+            ? { background: '#f9fafc', foreground: '#111827', cursor: '#3b82f6' }
+            : { background: '#14171f', foreground: '#e5e7eb', cursor: '#598cf2' },
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         fontSize: fontSizePx,
         cursorBlink: true,
@@ -172,6 +181,40 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     return () => observer.disconnect();
   }, [activeTermId]);
 
+  // Live font-size synchronization for mounted xterm instances
+  useEffect(() => {
+    Object.values(xtermMap.current).forEach((entry) => {
+      try {
+        entry.term.options.fontSize = fontSizePx;
+        entry.fit.fit();
+        if (entry.sessionId && isTauriRuntime()) {
+          void backendApi.ptyResize(
+            entry.sessionId,
+            entry.term.cols || 80,
+            entry.term.rows || 18
+          );
+        }
+      } catch {
+        // Ignore resize race while hidden
+      }
+    });
+  }, [fontSizePx]);
+
+  // Live theme synchronization for mounted xterm instances
+  useEffect(() => {
+    const nextTheme =
+      theme === 'light'
+        ? { background: '#f9fafc', foreground: '#111827', cursor: '#3b82f6' }
+        : { background: '#14171f', foreground: '#e5e7eb', cursor: '#598cf2' };
+    Object.values(xtermMap.current).forEach((entry) => {
+      try {
+        entry.term.options.theme = nextTheme;
+      } catch {
+        // Ignore
+      }
+    });
+  }, [theme]);
+
   // Cleanup all PTY sessions on unmount
   useEffect(() => {
     return () => {
@@ -261,8 +304,9 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
 
   return (
     <div
-      className={`bg-app-surface border-t border-app-border flex flex-col shrink-0 transition-all ${
-        isCollapsed ? 'h-9' : 'h-52'
+      style={!isCollapsed && !isMaximized ? { height: `${heightPx}px` } : undefined}
+      className={`bg-app-surface border-t border-app-border flex flex-col shrink-0 ${
+        isCollapsed ? 'h-9' : isMaximized ? 'flex-1 min-h-0' : ''
       }`}
     >
       {/* Header Bar (Matching Screenshot 2) */}
@@ -273,8 +317,8 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             onClick={() => onSelectTab('terminal')}
             className={`h-9 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'terminal'
-                ? 'border-[#598cf2] text-white font-semibold'
-                : 'border-transparent text-[#878fa1] hover:text-white'
+                ? 'border-[#598cf2] text-text-primary font-semibold'
+                : 'border-transparent text-text-muted hover:text-text-primary'
             }`}
           >
             TERMINAL
@@ -284,13 +328,13 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             onClick={() => onSelectTab('problems')}
             className={`h-9 border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'problems'
-                ? 'border-[#598cf2] text-white font-semibold'
-                : 'border-transparent text-[#878fa1] hover:text-white'
+                ? 'border-[#598cf2] text-text-primary font-semibold'
+                : 'border-transparent text-text-muted hover:text-text-primary'
             }`}
           >
             <span>PROBLEMS</span>
             {problems.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#252b3a] text-[10px] text-amber-400">
+              <span className="px-1.5 py-0.2 rounded-full bg-app-elevated text-[10px] text-amber-400">
                 {problems.length}
               </span>
             )}
@@ -300,15 +344,15 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             onClick={() => onSelectTab('output')}
             className={`h-9 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'output'
-                ? 'border-[#598cf2] text-white font-semibold'
-                : 'border-transparent text-[#878fa1] hover:text-white'
+                ? 'border-[#598cf2] text-text-primary font-semibold'
+                : 'border-transparent text-text-muted hover:text-text-primary'
             }`}
           >
             OUTPUT
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-[#878fa1]">
+        <div className="flex items-center gap-3 text-xs text-text-muted">
           {terminals.length > 1 && activeTab === 'terminal' && (
             <div className="flex items-center gap-1">
               {terminals.map((t) => (
@@ -319,7 +363,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
                   className={`px-2 py-0.5 rounded text-[11px] cursor-pointer ${
                     t.id === activeTermId
                       ? 'bg-[#2a406c] text-white'
-                      : 'bg-[#14171f] text-[#878fa1] hover:text-white'
+                      : 'bg-app-editor text-text-muted hover:text-text-primary'
                   }`}
                 >
                   {t.label}
@@ -328,17 +372,17 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             </div>
           )}
 
-          <span className="hidden sm:inline font-mono text-[#a0a8b9]">
+          <span className="hidden sm:inline font-mono text-text-secondary">
             {activeTerm?.label || 'host bash'}
           </span>
-          <span className="hidden md:inline text-[#6b7280]">{platformLabel}</span>
+          <span className="hidden md:inline text-text-muted">{platformLabel}</span>
 
           <button
             type="button"
             onClick={handleAddTerminal}
             title="New Terminal"
             aria-label="New Terminal"
-            className="p-1 rounded hover:bg-[#2b3548] hover:text-white cursor-pointer"
+            className="p-1 rounded hover:bg-app-elevated hover:text-text-primary cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -347,16 +391,31 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             onClick={handleKillActiveTerminal}
             title="Kill Terminal"
             aria-label="Kill Terminal"
-            className="p-1 rounded hover:bg-[#2b3548] hover:text-rose-400 cursor-pointer"
+            className="p-1 rounded hover:bg-app-elevated hover:text-rose-400 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+          {onToggleMaximize && (
+            <button
+              type="button"
+              onClick={onToggleMaximize}
+              title={isMaximized ? 'Restore panel size' : 'Maximize panel height'}
+              aria-label={isMaximized ? 'Restore panel size' : 'Maximize panel height'}
+              className="p-1 rounded hover:bg-app-elevated hover:text-text-primary cursor-pointer"
+            >
+              {isMaximized ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleCollapse}
             title={isCollapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
             aria-label={isCollapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
-            className="p-1 rounded hover:bg-[#2b3548] hover:text-white cursor-pointer"
+            className="p-1 rounded hover:bg-app-elevated hover:text-text-primary cursor-pointer"
           >
             {isCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
@@ -370,16 +429,19 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             isTauriRuntime() ? (
               <div ref={hostRef} className="w-full h-full p-2" />
             ) : (
-              <div className="flex-1 p-3 font-mono text-xs text-[#d1d5db] flex flex-col justify-between overflow-auto">
+              <div
+                style={{ fontSize: `${fontSizePx}px` }}
+                className="flex-1 p-3 font-mono text-text-secondary flex flex-col justify-between overflow-auto"
+              >
                 <div className="space-y-1">
-                  <p className="text-[#878fa1]">
+                  <p className="text-text-muted">
                     <TerminalIcon className="w-3.5 h-3.5 inline mr-1.5 text-[#598cf2]" />
-                    PTY terminal ready at <span className="text-white">{projectPath}</span> (live host shell spawns inside Tauri runtime)
+                    PTY terminal ready at <span className="text-text-primary">{projectPath}</span> (live host shell spawns inside Tauri runtime)
                   </p>
                   {fallbackLines.map((line, i) => (
                     <p
                       key={i}
-                      className={line.startsWith('$') ? 'text-emerald-400' : 'text-[#a0a8b9]'}
+                      className={line.startsWith('$') ? 'text-emerald-400' : 'text-text-secondary'}
                     >
                       {line}
                     </p>
@@ -396,7 +458,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
                     ]);
                     setManualInput('');
                   }}
-                  className="flex items-center gap-2 pt-2 border-t border-[#1f2430]"
+                  className="flex items-center gap-2 pt-2 border-t border-app-border"
                 >
                   <span className="text-emerald-400">$</span>
                   <input
@@ -404,7 +466,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
                     value={manualInput}
                     onChange={(e) => setManualInput(e.target.value)}
                     placeholder="Type command..."
-                    className="flex-1 bg-transparent text-white focus:outline-none"
+                    className="flex-1 bg-transparent text-text-primary focus:outline-none"
                   />
                 </form>
               </div>
@@ -414,12 +476,12 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
           {activeTab === 'problems' && (
             <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
               {problems.length === 0 ? (
-                <p className="text-[#878fa1]">No workspace problems or policy violations detected.</p>
+                <p className="text-text-muted">No workspace problems or policy violations detected.</p>
               ) : (
                 problems.map((prob) => (
                   <div
                     key={prob.id}
-                    className="px-3 py-2 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-start gap-2.5"
+                    className="px-3 py-2 rounded-lg bg-app-surface border border-app-border flex items-start gap-2.5"
                   >
                     <AlertTriangle
                       className={`w-4 h-4 shrink-0 mt-0.5 ${
@@ -431,8 +493,8 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
                       }`}
                     />
                     <div>
-                      <p className="text-white">{prob.message}</p>
-                      <p className="text-[#878fa1] text-[11px] mt-0.5">
+                      <p className="text-text-primary">{prob.message}</p>
+                      <p className="text-text-muted text-[11px] mt-0.5">
                         [{prob.source}] {prob.relativePath || ''}
                       </p>
                     </div>
@@ -445,11 +507,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
           {activeTab === 'output' && (
             <div className="flex-1 overflow-y-auto p-3 space-y-1 font-mono text-xs">
               {outputLogs.length === 0 ? (
-                <p className="text-[#878fa1]">No workspace output recorded yet.</p>
+                <p className="text-text-muted">No workspace output recorded yet.</p>
               ) : (
                 outputLogs.map((log) => (
                   <div key={log.id} className="flex items-start gap-2">
-                    <span className="text-[#6b7280] shrink-0">[{log.timestamp}]</span>
+                    <span className="text-text-muted shrink-0">[{log.timestamp}]</span>
                     <span className="text-[#598cf2] shrink-0">[{log.source}]</span>
                     <span
                       className={
@@ -459,7 +521,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
                           ? 'text-emerald-400'
                           : log.level === 'warn'
                           ? 'text-amber-400'
-                          : 'text-[#d1d5db]'
+                          : 'text-text-secondary'
                       }
                     >
                       {log.message}
