@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { createTauriAwareAdapter } from '@/features/backend/httpAdapter';
 import { LlmTestFailure } from './types';
 
 export class InvalidEndpointUrlError extends Error {
@@ -53,8 +54,10 @@ export function createAiApiClient(
   headers: Record<string, string> = {},
   timeoutMs: number = 12000
 ): AxiosInstance {
+  const adapter = createTauriAwareAdapter();
   return axios.create({
     baseURL: baseUrl,
+    ...(adapter ? { adapter } : {}),
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
