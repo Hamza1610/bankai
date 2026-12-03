@@ -26,6 +26,7 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 aes-gcm = "0.10"
 rand = "0.8"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset"] }
 
 [profile.release]
 codegen-units = 1
