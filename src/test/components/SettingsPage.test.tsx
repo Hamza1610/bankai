@@ -14,6 +14,7 @@ import type { GitAccountProfile } from '@/features/git-providers';
 import type {
   AppPreferencesRecord,
   GitAccountRecord,
+  HostVerificationResult,
   LlmProviderRecord,
   LocalDataStatsRecord,
 } from '@/features/backend/types';
@@ -110,6 +111,7 @@ function SettingsHarness({
   initialPrefs = DEFAULT_APP_PREFERENCES,
   onTryVoicePartner = vi.fn(),
   onBack = vi.fn(),
+  verifyHostFn,
 }: {
   initialTab?: SettingsTab;
   service: SettingsService;
@@ -118,6 +120,7 @@ function SettingsHarness({
   initialPrefs?: AppPreferencesRecord;
   onTryVoicePartner?: () => void;
   onBack?: () => void;
+  verifyHostFn?: (instanceUrl: string, userAgent: string) => Promise<HostVerificationResult>;
 }) {
   const [llm, setLlm] = useState<VerifiedLlmConfig | null>(initialLlm);
   const [git, setGit] = useState<GitAccountProfile | null>(initialGit);
@@ -135,6 +138,7 @@ function SettingsHarness({
       onGitAccountUpdated={setGit}
       onPreferencesUpdated={setPrefs}
       service={service}
+      verifyHostFn={verifyHostFn}
     />
   );
 }
@@ -142,6 +146,7 @@ function SettingsHarness({
 describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
   let mockServer: http.Server;
   let baseUrl = '';
+  let forgejoHostCleared = false;
 
   beforeAll(async () => {
     mockServer = http.createServer((req, res) => {
@@ -196,6 +201,38 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
       if (req.url === '/api/v4/personal_access_tokens/self') {
         res.statusCode = 200;
         res.end(JSON.stringify({ scopes: ['read_api', 'read_repository'] }));
+        return;
+      }
+
+      // Forgejo / Gitea /api/v1/user endpoint
+      if (req.url === '/api/v1/user') {
+        if (req.headers.authorization === 'token fjo-bot-gate' && !forgejoHostCleared) {
+          res.statusCode = 403;
+          res.setHeader('Content-Type', 'text/html');
+          res.end('<html><title>Just a moment… we need to verify you’re human</title></html>');
+          return;
+        }
+        if (
+          req.headers.authorization !== 'token fjo-valid-secret' &&
+          !(req.headers.authorization === 'token fjo-bot-gate' && forgejoHostCleared)
+        ) {
+          res.statusCode = 401;
+          res.end(
+            JSON.stringify({
+              message:
+                'token is malformed: token contains an invalid number of segments access token does not exist [sha: deadbeef] task with token "raw-secret-leaked": resource does not exist parse JWT error',
+            })
+          );
+          return;
+        }
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify({
+            username: 'test-forgejo-user',
+            full_name: 'Test Contributor',
+            email: 'contributor@example.invalid',
+          })
+        );
         return;
       }
 
@@ -288,13 +325,10 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
     expect(screen.queryByText(/\bOSCE\b/)).not.toBeInTheDocument();
     fireEvent.click(within(permDialog).getByRole('button'));
 
-    // Connect GitLab against live node:http server
+    // Connect GitLab against live node:http server (username auto-detected from token)
     const gitlabCard = screen.getByRole('heading', { name: 'GitLab' }).closest('div')?.parentElement as HTMLElement;
     fireEvent.click(within(gitlabCard).getByRole('button', { name: 'Connect' }));
 
-    fireEvent.change(screen.getByPlaceholderText(/Enter your account email or username/i), {
-      target: { value: 'Satoshi' },
-    });
     fireEvent.change(screen.getByPlaceholderText(/https:\/\/gitlab\.com/i), {
       target: { value: baseUrl },
     });
@@ -327,6 +361,70 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
     await waitFor(() => {
       expect(calls.deleteGit).toEqual(['gitlab_satoshi-gl']);
     });
+  });
+
+  it('uses settings mode in AccessTokenModal for Forgejo, sanitizes errors, and recovers via browser verification', async () => {
+    const { service, calls } = createMemorySettingsService();
+    forgejoHostCleared = false;
+    const verifyHostFn = vi.fn(async (url: string): Promise<HostVerificationResult> => {
+      forgejoHostCleared = true;
+      return { verified: true, origin: url, cookieCount: 1 };
+    });
+
+    render(<SettingsHarness initialTab="accounts" service={service} verifyHostFn={verifyHostFn} />);
+
+    const forgejoCard = screen
+      .getByRole('heading', { name: /Forgejo \/ Gitea/i })
+      .closest('div')?.parentElement as HTMLElement;
+    fireEvent.click(within(forgejoCard).getByRole('button', { name: 'Connect' }));
+
+    // Settings chrome instead of Setup wizard chrome
+    expect(screen.getByText('SETTINGS / ACCOUNTS')).toBeInTheDocument();
+    expect(screen.queryByText(/Step 2 of 4/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use OAuth instead/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Back to settings/i })).toBeInTheDocument();
+
+    // Point at local test server and test sanitized Forgejo error
+    const urlInput = screen.getByPlaceholderText(/https:\/\/codeberg\.org/i) as HTMLInputElement;
+    fireEvent.change(urlInput, { target: { value: baseUrl } });
+    fireEvent.change(screen.getByPlaceholderText(/Paste your personal access token/i), {
+      target: { value: 'raw-secret-leaked' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Connect account/i }));
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(/Authentication rejected by this server/i);
+      expect(alert).not.toHaveTextContent(/raw-secret-leaked/i);
+      expect(alert).not.toHaveTextContent(/invalid number of segments/i);
+    });
+
+    // HTML 403 anti-bot challenge is reported distinctly instead of "Invalid token"
+    fireEvent.change(screen.getByPlaceholderText(/Paste your personal access token/i), {
+      target: { value: 'fjo-bot-gate' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Connect account/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /HTTP 403 anti-bot \/ human-verification check/i
+      );
+    });
+
+    // Click "Verify in Browser Window & Retry" -> clears challenge and auto-retries connect cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Verify in Browser Window & Retry/i }));
+
+    await waitFor(() => {
+      expect(verifyHostFn).toHaveBeenCalledTimes(1);
+      expect(calls.saveGit).toHaveLength(1);
+      expect(calls.saveGit[0].record.provider).toBe('forgejo');
+      expect(calls.saveGit[0].record.username).toBe('test-forgejo-user');
+    });
+
+    const connectedForgejo = screen
+      .getByRole('heading', { name: /Forgejo \/ Gitea/i })
+      .closest('div')?.parentElement as HTMLElement;
+    expect(within(connectedForgejo).getByText(/@test-forgejo-user/)).toBeInTheDocument();
   });
 
   it('updates Voice Partner style, activation shortcut, and triggers Try Voice Partner', async () => {
