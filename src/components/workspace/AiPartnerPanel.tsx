@@ -610,10 +610,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     : null;
 
   return (
-    <div className="flex flex-col h-full bg-app-surface text-white select-none">
+    <div className="flex flex-col h-full bg-app-surface text-text-primary select-none">
       {/* Header Row */}
-      <div className="px-4 py-3 border-b border-[#222938] flex items-center justify-between shrink-0 relative">
-        <span className="text-[11px] font-bold tracking-wider uppercase text-[#878fa1]">
+      <div className="px-4 py-3 border-b border-app-border flex items-center justify-between shrink-0 relative">
+        <span className="text-[11px] font-bold tracking-wider uppercase text-text-muted">
           AI PARTNER
         </span>
 
@@ -621,7 +621,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           <button
             type="button"
             onClick={() => void handleNewChat()}
-            className="px-2.5 py-1 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#2b3548] text-xs font-medium text-[#d1d5db] hover:text-white cursor-pointer"
+            className="px-2.5 py-1 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
           >
             New chat
           </button>
@@ -629,16 +629,16 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             type="button"
             onClick={() => setShowMoreMenu((prev) => !prev)}
             aria-label="Partner options"
-            className="p-1.5 rounded-lg text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-app-elevated cursor-pointer"
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
         </div>
 
         {showMoreMenu && (
-          <div className="absolute right-3 top-11 w-60 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-2 z-40 space-y-2 text-xs">
+          <div className="absolute right-3 top-11 w-60 rounded-xl bg-app-surface border border-app-border shadow-2xl p-2 z-40 space-y-2 text-xs">
             <div>
-              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
                 Partner Persona
               </p>
               {(['teach', 'critical', 'peer'] as PartnerMode[]).map((m) => (
@@ -652,7 +652,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                   className={`w-full px-2.5 py-1.5 rounded-lg text-left capitalize cursor-pointer ${
                     partnerMode === m
                       ? 'bg-[#2a406c] text-white font-semibold'
-                      : 'text-[#d1d5db] hover:bg-[#252b3a]'
+                      : 'text-text-secondary hover:bg-app-elevated'
                   }`}
                 >
                   {m} mode
@@ -661,8 +661,8 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             </div>
 
             {sessions.length > 0 && (
-              <div className="border-t border-[#2b3245] pt-2">
-                <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+              <div className="border-t border-app-border pt-2">
+                <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
                   Recent Sessions
                 </p>
                 <div className="max-h-28 overflow-y-auto space-y-0.5">
@@ -671,7 +671,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                       key={s.id}
                       type="button"
                       onClick={() => void handleSelectSession(s)}
-                      className="w-full px-2.5 py-1 rounded text-left truncate text-[#d1d5db] hover:bg-[#252b3a] cursor-pointer"
+                      className="w-full px-2.5 py-1 rounded text-left truncate text-text-secondary hover:bg-app-elevated cursor-pointer"
                     >
                       {s.title}
                     </button>
@@ -680,14 +680,14 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               </div>
             )}
 
-            <div className="border-t border-[#2b3245] pt-1">
+            <div className="border-t border-app-border pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
                   onCollapsePanel();
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-text-muted hover:text-text-primary hover:bg-app-elevated cursor-pointer"
               >
                 Hide AI Partner panel
               </button>
@@ -697,12 +697,12 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       </div>
 
       {/* Thread Header & Linked Citation */}
-      <div className="px-4 py-3 border-b border-[#222938]/70 shrink-0">
+      <div className="px-4 py-3 border-b border-app-border/70 shrink-0">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-white truncate">
+          <h3 className="text-sm font-bold text-text-primary truncate">
             {activeSession?.title || 'Codebase Walkthrough'}
           </h3>
-          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-[#252b3a] text-[#598cf2] shrink-0">
+          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-app-elevated text-[#598cf2] shrink-0">
             {partnerMode}
           </span>
         </div>
@@ -715,7 +715,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               const end = activeSession?.linkedEndLine || highlightRange?.endLine || start;
               if (file) onOpenAndHighlight(file, start, end);
             }}
-            className="mt-1 text-xs text-[#878fa1] hover:text-[#598cf2] transition-colors text-left cursor-pointer"
+            className="mt-1 text-xs text-text-muted hover:text-[#598cf2] transition-colors text-left cursor-pointer"
           >
             {linkedLabel}
           </button>
@@ -725,10 +725,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       {/* Conversation Message Stream */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 select-text">
         {messages.length === 0 ? (
-          <div className="py-6 space-y-3 text-xs text-[#878fa1]">
-            <p className="text-[#d1d5db]">
+          <div className="py-6 space-y-3 text-xs text-text-muted">
+            <p className="text-text-secondary">
               Ask a question about functions, invariants, or callers in{' '}
-              <span className="text-white font-medium">{project.name}</span>.
+              <span className="text-text-primary font-medium">{project.name}</span>.
             </p>
             <p>
               Partner can open files, scroll to symbols, and highlight code blocks directly while preserving human-only commit &amp; PR authorship.
@@ -739,20 +739,20 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className="space-y-1.5">
-                  <p className="text-[11px] font-medium text-[#878fa1]">You</p>
+                  <p className="text-[11px] font-medium text-text-muted">You</p>
                   {msg.contexts.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {msg.contexts.map((c, idx) => (
                         <span
                           key={`${c.label}-${idx}`}
-                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#14171f] border border-[#2b3245] text-[#598cf2]"
+                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-app-editor border border-app-border text-[#598cf2]"
                         >
                           {c.label}
                         </span>
                       ))}
                     </div>
                   )}
-                  <p className="text-xs sm:text-sm text-white leading-relaxed whitespace-pre-wrap">
+                  <p className="text-xs sm:text-sm text-text-primary leading-relaxed whitespace-pre-wrap">
                     {msg.content}
                   </p>
                 </div>
@@ -763,10 +763,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             return (
               <div
                 key={msg.id}
-                className="rounded-xl bg-[#252b3a] border border-[#2b3548] p-3.5 space-y-2"
+                className="rounded-xl bg-app-elevated border border-app-border p-3.5 space-y-2"
               >
-                <p className="text-[11px] font-medium text-[#878fa1]">Partner</p>
-                <p className="text-xs sm:text-sm text-[#e5e7eb] leading-relaxed whitespace-pre-wrap">
+                <p className="text-[11px] font-medium text-text-muted">Partner</p>
+                <p className="text-xs sm:text-sm text-text-primary leading-relaxed whitespace-pre-wrap">
                   {msg.content}
                 </p>
                 {actions.length > 0 && (
@@ -791,7 +791,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                               onOpenAndHighlight(act.path, 1, 1);
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#2a406c] border border-[#2b3548] text-[11px] font-mono text-[#8ab4ff] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-app-editor hover:bg-[#2a406c] hover:text-white border border-app-border text-[11px] font-mono text-accent-blue cursor-pointer"
                         >
                           <Sparkles className="w-3 h-3" />
                           <span>{label}</span>
@@ -839,18 +839,18 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       </div>
 
       {/* Composer + Voice Controls Footer (Matching Screenshot 2) */}
-      <div className="p-3.5 border-t border-[#222938] space-y-2.5 shrink-0 relative">
+      <div className="p-3.5 border-t border-app-border space-y-2.5 shrink-0 relative">
         {/* + Context Picker Popover */}
         {showContextMenu && (
-          <div className="absolute left-3.5 right-3.5 bottom-44 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-2 z-40 space-y-1 text-xs">
-            <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#878fa1]">
+          <div className="absolute left-3.5 right-3.5 bottom-44 rounded-xl bg-app-surface border border-app-border shadow-2xl p-2 z-40 space-y-1 text-xs">
+            <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
               Attach Code Context
             </p>
             {activeFile && (
               <button
                 type="button"
                 onClick={attachCurrentFile}
-                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-app-elevated flex items-center gap-2 text-left text-text-secondary cursor-pointer"
               >
                 <FileCode2 className="w-3.5 h-3.5 text-[#598cf2]" />
                 <span className="truncate">Active file: {activeFile.relativePath}</span>
@@ -860,7 +860,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               <button
                 type="button"
                 onClick={attachCurrentSelection}
-                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-app-elevated flex items-center gap-2 text-left text-text-secondary cursor-pointer"
               >
                 <Code2 className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
@@ -872,15 +872,15 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               <button
                 type="button"
                 onClick={() => void attachGitDiff()}
-                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-[#252b3a] flex items-center gap-2 text-left text-[#d1d5db] cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-app-elevated flex items-center gap-2 text-left text-text-secondary cursor-pointer"
               >
                 <GitCompare className="w-3.5 h-3.5 text-amber-400" />
                 <span>Uncommitted diff: {activeFile.fileName}</span>
               </button>
             )}
             {symbolSuggestions.length > 0 && (
-              <div className="border-t border-[#2b3245] pt-1 mt-1">
-                <p className="px-2 py-0.5 text-[10px] text-[#878fa1]">Indexed symbols</p>
+              <div className="border-t border-app-border pt-1 mt-1">
+                <p className="px-2 py-0.5 text-[10px] text-text-muted">Indexed symbols</p>
                 {symbolSuggestions.map((sym) => (
                   <button
                     key={sym.id}
@@ -901,7 +901,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                       }
                       setShowContextMenu(false);
                     }}
-                    className="w-full px-2.5 py-1 rounded hover:bg-[#252b3a] text-left font-mono text-[11px] text-[#d1d5db] truncate cursor-pointer"
+                    className="w-full px-2.5 py-1 rounded hover:bg-app-elevated text-left font-mono text-[11px] text-text-secondary truncate cursor-pointer"
                   >
                     {sym.symbolName} ({sym.relativePath}:{sym.startLine})
                   </button>
@@ -917,7 +917,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             {attachedContexts.map((ctx) => (
               <span
                 key={ctx.label}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#14171f] border border-[#2b3548] text-[11px] font-mono text-[#8ab4ff]"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-app-editor border border-app-border text-[11px] font-mono text-[#8ab4ff]"
               >
                 <span>{ctx.label}</span>
                 <button
@@ -926,7 +926,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                     setAttachedContexts((prev) => prev.filter((c) => c.label !== ctx.label))
                   }
                   aria-label={`Remove context ${ctx.label}`}
-                  className="text-[#878fa1] hover:text-white cursor-pointer"
+                  className="text-text-muted hover:text-text-primary cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -938,7 +938,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
         {/* Input Box */}
         <form
           onSubmit={(e) => void handleSend(e)}
-          className="rounded-xl bg-[#14171f] border border-[#2b3548] p-2.5 space-y-2 focus-within:border-[#598cf2]"
+          className="rounded-xl bg-app-editor border border-app-border p-2.5 space-y-2 focus-within:border-[#598cf2]"
         >
           <textarea
             rows={2}
@@ -952,14 +952,14 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             }}
             placeholder="Ask about code or an issue..."
             disabled={isSending}
-            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-[#6b7280] resize-none focus:outline-none"
+            className="w-full bg-transparent text-xs sm:text-sm text-text-primary placeholder-[#6b7280] resize-none focus:outline-none"
           />
 
           <div className="flex items-center justify-between pt-1">
             <button
               type="button"
               onClick={() => void handleOpenContextMenu()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-[#d1d5db] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-app-surface hover:bg-app-elevated border border-app-border text-xs font-medium text-text-secondary cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Context</span>
@@ -992,13 +992,13 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               aria-label="Voice Partner mode"
               value={voiceMode}
               onChange={(e) => setVoiceMode(e.target.value as any)}
-              className="w-full pl-3 pr-8 py-2 rounded-xl bg-[#14171f] border border-[#2b3548] text-xs font-medium text-white appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
+              className="w-full pl-3 pr-8 py-2 rounded-xl bg-app-editor border border-app-border text-xs font-medium text-text-primary appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
             >
               <option value="guidance">Voice Partner · Guidance</option>
               <option value="push-to-talk">Voice Partner · Push-to-talk</option>
               <option value="text-only">Voice Partner · Text only</option>
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-[#878fa1] absolute right-2.5 top-2.5 pointer-events-none" />
+            <ChevronDown className="w-3.5 h-3.5 text-text-muted absolute right-2.5 top-2.5 pointer-events-none" />
           </div>
 
           <button
@@ -1009,7 +1009,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             className={`p-2 rounded-xl border transition-colors cursor-pointer ${
               isListening
                 ? 'bg-rose-950/60 border-rose-500 text-rose-400 animate-pulse'
-                : 'bg-[#14171f] border-[#2b3548] text-[#d1d5db] hover:text-white hover:border-[#598cf2]'
+                : 'bg-app-editor border-app-border text-text-secondary hover:text-text-primary hover:border-[#598cf2]'
             }`}
           >
             {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -1020,23 +1020,23 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             onClick={() => void handleOpenAudioDevices()}
             aria-label="Audio settings"
             title="Audio devices & voice settings"
-            className="p-2 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] hover:text-white cursor-pointer"
+            className="p-2 rounded-xl bg-app-editor border border-app-border text-text-muted hover:text-text-primary cursor-pointer"
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
 
           {showAudioMenu && (
-            <div className="absolute right-0 bottom-11 w-64 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl p-3 z-40 text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-white">
+            <div className="absolute right-0 bottom-11 w-64 rounded-xl bg-app-surface border border-app-border shadow-2xl p-3 z-40 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-text-primary">
                 <Volume2 className="w-3.5 h-3.5 text-[#598cf2]" />
                 <span>Audio Input Devices</span>
               </div>
               {audioDevices.length === 0 ? (
-                <p className="text-[#878fa1]">
+                <p className="text-text-muted">
                   Default system microphone (grant browser/OS audio permission to list devices).
                 </p>
               ) : (
-                <ul className="space-y-1 text-[#d1d5db]">
+                <ul className="space-y-1 text-text-secondary">
                   {audioDevices.map((d, i) => (
                     <li key={d.deviceId || i} className="truncate font-mono text-[11px]">
                       · {d.label || `Microphone ${i + 1}`}
@@ -1049,7 +1049,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
         </div>
 
         {/* Bottom Active Model & Voice Status Caption */}
-        <div className="text-[11px] text-[#878fa1] flex items-center justify-between pt-0.5">
+        <div className="text-[11px] text-text-muted flex items-center justify-between pt-0.5">
           {llmConfig ? (
             <span className="truncate">
               {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
