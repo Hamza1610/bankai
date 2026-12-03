@@ -218,26 +218,26 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
     if (tone === 'success') return 'text-emerald-400';
     if (tone === 'warning') return 'text-amber-400';
     if (tone === 'error') return 'text-rose-400';
-    return 'text-[#878fa1]';
+    return 'text-text-muted';
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-app-surface border border-app-border flex items-center justify-center">
             <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+          <span className="text-xs font-semibold tracking-wider uppercase text-text-muted ml-1">
             PROJECT LAUNCHER
           </span>
         </div>
 
         <div className="flex items-center gap-3">
           {gitEnv && gitEnv.gitInstalled && (
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs text-[#a0a8b9]">
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-app-surface border border-app-border text-xs text-text-secondary">
               <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
               <span>{gitEnv.gitVersion}</span>
               {gitEnv.connectedProviders.length > 0 && (
@@ -251,7 +251,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           <button
             type="button"
             onClick={() => onOpenSettings?.()}
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1f2430] border border-[#2b3245] text-xs font-medium text-[#878fa1] hover:text-white hover:border-[#3a445d] transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-app-surface border border-app-border text-xs font-medium text-text-muted hover:text-text-primary hover:border-[#3a445d] transition-colors cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
             <span>Settings</span>
@@ -262,10 +262,10 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
       {/* Main Content */}
       <div className="w-full my-auto py-4">
         <div className="mb-8">
-          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-white tracking-tight mb-2">
+          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-text-primary tracking-tight mb-2">
             Where do you want to contribute?
           </h1>
-          <p className="text-base sm:text-lg text-[#a0a8b9] max-w-2xl">
+          <p className="text-base sm:text-lg text-text-secondary max-w-2xl">
             Open any repository on your system to build its contribution profile, index the code, and start working with policy-aware guidance.
           </p>
         </div>
@@ -285,7 +285,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           <div className="lg:col-span-7 space-y-8">
             {/* OPEN PROJECT */}
             <div>
-              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3">
+              <p className="text-xs font-bold tracking-wider text-text-muted uppercase mb-3">
                 OPEN PROJECT
               </p>
               <div className="space-y-3">
@@ -295,20 +295,20 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                     setError(null);
                     setIsCloneModalOpen(true);
                   }}
-                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
+                  className="w-full p-4 rounded-xl bg-app-surface border border-app-border hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
-                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                    <div className="w-9 h-9 rounded-lg bg-app-elevated flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
                       <ArrowDown className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-base font-semibold text-white">Clone repository from URL</h3>
-                      <p className="text-xs text-[#878fa1] mt-0.5">
+                      <h3 className="text-base font-semibold text-text-primary">Clone repository from URL</h3>
+                      <p className="text-xs text-text-muted mt-0.5">
                         Clone GitHub, GitLab, Forgejo, Gitea, or any remote repo
                       </p>
                     </div>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
+                  <ChevronRight className="w-4 h-4 text-text-muted group-hover:text-[#598cf2] transition-colors" />
                 </button>
 
                 <button
@@ -316,10 +316,10 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                   onClick={handleOpenLocalFolder}
                   onContextMenu={handleOpenLocalFolder}
                   disabled={isOpeningFolder}
-                  className="w-full p-4 rounded-xl bg-[#1f2430] border border-[#2b3245] hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer disabled:opacity-60"
+                  className="w-full p-4 rounded-xl bg-app-surface border border-app-border hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer disabled:opacity-60"
                 >
                   <div className="flex items-center gap-3.5">
-                    <div className="w-9 h-9 rounded-lg bg-[#252b3a] flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
+                    <div className="w-9 h-9 rounded-lg bg-app-elevated flex items-center justify-center text-[#598cf2] group-hover:scale-105 transition-transform">
                       {isOpeningFolder ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
@@ -327,31 +327,31 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                       )}
                     </div>
                     <div>
-                      <h3 className="text-base font-semibold text-white">Open local folder</h3>
-                      <p className="text-xs text-[#878fa1] mt-0.5">
+                      <h3 className="text-base font-semibold text-text-primary">Open local folder</h3>
+                      <p className="text-xs text-text-muted mt-0.5">
                         Select any directory on your computer (not restricted to Bankai)
                       </p>
                     </div>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#878fa1] group-hover:text-[#598cf2] transition-colors" />
+                  <ChevronRight className="w-4 h-4 text-text-muted group-hover:text-[#598cf2] transition-colors" />
                 </button>
               </div>
             </div>
 
             {/* RECENT */}
             <div>
-              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3 flex items-center gap-2">
+              <p className="text-xs font-bold tracking-wider text-text-muted uppercase mb-3 flex items-center gap-2">
                 <Clock className="w-3.5 h-3.5" />
                 <span>RECENT</span>
               </p>
 
               {isLoading ? (
-                <div className="p-4 rounded-xl bg-[#1f2430]/50 border border-[#2b3245] flex items-center gap-2.5 text-sm text-[#878fa1]">
+                <div className="p-4 rounded-xl bg-app-surface/50 border border-app-border flex items-center gap-2.5 text-sm text-text-muted">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Loading recent workspaces...</span>
                 </div>
               ) : projects.length === 0 ? (
-                <div className="p-5 rounded-xl bg-[#1f2430]/40 border border-dashed border-[#2b3245] text-sm text-[#878fa1]">
+                <div className="p-5 rounded-xl bg-app-surface/40 border border-dashed border-app-border text-sm text-text-muted">
                   No recent repositories yet. Clone a URL or open a local folder to get started.
                 </div>
               ) : (
@@ -368,13 +368,13 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                           void handleOpenRecentProject(project);
                         }
                       }}
-                      className="p-3.5 rounded-xl bg-[#1f2430]/70 border border-[#2b3245] hover:border-[#3a445d] cursor-pointer flex items-center justify-between gap-3 group transition-all"
+                      className="p-3.5 rounded-xl bg-app-surface/70 border border-app-border hover:border-[#3a445d] cursor-pointer flex items-center justify-between gap-3 group transition-all"
                     >
                       <div className="min-w-0">
-                        <p className="text-base font-semibold text-white group-hover:text-[#598cf2] transition-colors truncate">
+                        <p className="text-base font-semibold text-text-primary group-hover:text-[#598cf2] transition-colors truncate">
                           {project.name}
                         </p>
-                        <p className="text-xs text-[#878fa1] font-mono mt-0.5 truncate">
+                        <p className="text-xs text-text-muted font-mono mt-0.5 truncate">
                           {project.localPath} · last opened {formatRelativeTime(project.lastOpenedAt)}
                         </p>
                       </div>
@@ -386,7 +386,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                           </span>
                         ) : (
                           project.isActive && (
-                            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#252b3a] text-[#598cf2] border border-[#2b3245]">
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-app-elevated text-[#598cf2] border border-app-border">
                               Active
                             </span>
                           )
@@ -396,7 +396,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                           onClick={(e) => void handleRemoveRecent(e, project.id)}
                           aria-label={`Remove ${project.name}`}
                           title="Remove from recent"
-                          className="p-1.5 rounded-lg text-[#878fa1] hover:text-rose-400 hover:bg-[#252b3a] transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg text-text-muted hover:text-rose-400 hover:bg-app-elevated transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -409,27 +409,27 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           </div>
 
           {/* Right Column: RECENT ACTIVITY (Clickable navigation) */}
-          <div className="lg:col-span-5 bg-[#1f2430] border border-[#2b3245] rounded-2xl p-6 shadow-xl">
-            <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-4 flex items-center gap-2">
+          <div className="lg:col-span-5 bg-app-surface border border-app-border rounded-2xl p-6 shadow-xl">
+            <p className="text-xs font-bold tracking-wider text-text-muted uppercase mb-4 flex items-center gap-2">
               <Activity className="w-3.5 h-3.5 text-[#598cf2]" />
               <span>RECENT ACTIVITY</span>
             </p>
 
             {isLoading ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#878fa1]">
+              <div className="py-10 flex items-center justify-center gap-2 text-sm text-text-muted">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Loading activity...</span>
               </div>
             ) : activities.length === 0 ? (
               <div className="py-10 px-4 flex flex-col items-center justify-center text-center">
                 <div className="flex items-center gap-3 mb-3">
-                  <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-                  <div className="w-9 h-9 rounded-lg bg-[#171c26] border border-[#2b3245] flex items-center justify-center">
+                  <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+                  <div className="w-9 h-9 rounded-lg bg-app-bg border border-app-border flex items-center justify-center">
                     <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
                   </div>
                 </div>
-                <p className="text-sm text-[#a0a8b9]">Open Source Contribution Environment</p>
-                <p className="text-xs text-[#878fa1] mt-2 max-w-xs">
+                <p className="text-sm text-text-secondary">Open Source Contribution Environment</p>
+                <p className="text-xs text-text-muted mt-2 max-w-xs">
                   Indexing, test runs, and repository activity will appear here once you open a workspace.
                 </p>
               </div>
@@ -440,12 +440,12 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => void handleActivityClick(item)}
-                    className={`w-full text-left p-2.5 -mx-2.5 rounded-xl hover:bg-[#252b3a]/70 transition-colors flex items-start justify-between gap-3 group cursor-pointer ${
-                      index < activities.length - 1 ? 'border-b border-[#222938]/70 pb-3' : ''
+                    className={`w-full text-left p-2.5 -mx-2.5 rounded-xl hover:bg-app-elevated/70 transition-colors flex items-start justify-between gap-3 group cursor-pointer ${
+                      index < activities.length - 1 ? 'border-b border-app-border/70 pb-3' : ''
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white group-hover:text-[#598cf2] transition-colors truncate">
+                      <p className="text-sm font-semibold text-text-primary group-hover:text-[#598cf2] transition-colors truncate">
                         {item.title}
                       </p>
                       {item.subtitle && (
@@ -455,7 +455,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-xs text-[#878fa1]">
+                      <span className="text-xs text-text-muted">
                         {formatRelativeTime(item.createdAt)}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-[#525b6e] group-hover:text-[#598cf2] transition-colors" />
@@ -469,18 +469,18 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
       </div>
 
       {/* Bottom Footer Bar */}
-      <div className="w-full pt-6 border-t border-[#222938]">
-        <div className="flex items-center justify-between text-sm text-[#878fa1]">
+      <div className="w-full pt-6 border-t border-app-border">
+        <div className="flex items-center justify-between text-sm text-text-muted">
           {onBack ? (
             <button
               type="button"
               onClick={onBack}
-              className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+              className="px-6 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary text-sm font-medium transition-colors cursor-pointer"
             >
               Back
             </button>
           ) : (
-            <span className="text-xs text-[#878fa1]">
+            <span className="text-xs text-text-muted">
               Local projects and SQLite history remain strictly on this device.
             </span>
           )}
