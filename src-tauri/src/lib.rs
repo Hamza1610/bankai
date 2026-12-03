@@ -1,4 +1,5 @@
 pub mod db;
+pub mod http_proxy;
 pub mod indexer;
 pub mod projects;
 pub mod pty;
@@ -472,6 +473,30 @@ fn clear_local_history(db: State<'_, Database>) -> Result<(), String> {
     db.clear_local_history()
 }
 
+#[tauri::command]
+async fn proxy_http_request(
+    clearance_store: State<'_, http_proxy::HostClearanceStore>,
+    request: http_proxy::HttpProxyRequest,
+) -> Result<http_proxy::HttpProxyResponse, String> {
+    http_proxy::proxy_http_request_impl(request, Some(clearance_store.inner())).await
+}
+
+#[tauri::command]
+async fn verify_host_in_browser(
+    app: AppHandle,
+    clearance_store: State<'_, http_proxy::HostClearanceStore>,
+    instance_url: String,
+    user_agent: Option<String>,
+) -> Result<http_proxy::HostVerificationResult, String> {
+    http_proxy::verify_host_in_browser_impl(
+        app,
+        clearance_store.inner().clone(),
+        instance_url,
+        user_agent,
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -488,6 +513,7 @@ pub fn run() {
             app.manage(db);
             app.manage(PtyManager::default());
             app.manage(secret_vault);
+            app.manage(http_proxy::HostClearanceStore::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -539,6 +565,8 @@ pub fn run() {
             save_app_preferences,
             get_local_data_stats,
             clear_local_history,
+            proxy_http_request,
+            verify_host_in_browser,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
