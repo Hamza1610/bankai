@@ -69,13 +69,13 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full max-w-2xl bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl text-white flex flex-col max-h-[85vh]">
+      <div className="w-full max-w-2xl bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl text-text-primary flex flex-col max-h-[85vh]">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-white">{title}</h2>
+          <h2 className="text-lg font-bold text-text-primary">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#878fa1] hover:text-white hover:bg-[#252b3a] cursor-pointer"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-app-elevated cursor-pointer"
             aria-label="Close folder browser"
           >
             <X className="w-4 h-4" />
@@ -87,7 +87,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
             type="button"
             onClick={() => void navigateTo(undefined)}
             title="Home directory"
-            className="p-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] hover:text-white cursor-pointer"
+            className="p-2.5 rounded-xl bg-app-editor border border-app-border text-text-muted hover:text-text-primary cursor-pointer"
           >
             <Home className="w-4 h-4" />
           </button>
@@ -96,7 +96,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
             disabled={!listing?.parentPath || isLoading}
             onClick={() => listing?.parentPath && void navigateTo(listing.parentPath)}
             title="Up one directory"
-            className="p-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] hover:text-white disabled:opacity-40 cursor-pointer"
+            className="p-2.5 rounded-xl bg-app-editor border border-app-border text-text-muted hover:text-text-primary disabled:opacity-40 cursor-pointer"
           >
             <ArrowUp className="w-4 h-4" />
           </button>
@@ -105,12 +105,12 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
             placeholder="Enter any local directory path..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-sm font-mono focus:outline-none focus:border-[#598cf2]"
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-text-primary text-sm font-mono focus:outline-none focus:border-[#598cf2]"
           />
           <button
             type="submit"
             disabled={isLoading}
-            className="px-4 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-sm font-medium cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-sm font-medium cursor-pointer"
           >
             Go
           </button>
@@ -126,14 +126,14 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto rounded-xl bg-[#14171f] border border-[#2b3245] divide-y divide-[#1f2430] min-h-[240px]">
+        <div className="flex-1 overflow-y-auto rounded-xl bg-app-editor border border-app-border divide-y divide-[#1f2430] min-h-[240px]">
           {isLoading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-sm text-[#878fa1]">
+            <div className="py-12 flex items-center justify-center gap-2 text-sm text-text-muted">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Loading directories...</span>
             </div>
           ) : !listing || listing.entries.length === 0 ? (
-            <div className="py-12 text-center text-sm text-[#878fa1]">
+            <div className="py-12 text-center text-sm text-text-muted">
               No subdirectories found in this folder.
             </div>
           ) : (
@@ -142,11 +142,11 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
                 key={entry.fullPath}
                 type="button"
                 onClick={() => void navigateTo(entry.fullPath)}
-                className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-[#1c2230] transition-colors text-left cursor-pointer"
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-app-elevated transition-colors text-left cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <Folder className="w-4 h-4 text-[#598cf2] shrink-0" />
-                  <span className="text-sm text-white truncate">{entry.name}</span>
+                  <span className="text-sm text-text-primary truncate">{entry.name}</span>
                 </div>
                 {entry.isGitRepo && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-950/50 text-emerald-400 border border-emerald-800/50 shrink-0">
@@ -160,14 +160,14 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-3">
-          <span className="text-xs text-[#878fa1] font-mono truncate">
+          <span className="text-xs text-text-muted font-mono truncate">
             {listing?.currentPath || pathInput}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-sm font-medium cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-sm font-medium cursor-pointer"
             >
               Cancel
             </button>
@@ -178,7 +178,7 @@ export const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
                 onSelectFolder(pathInput.trim());
                 onClose();
               }}
-              className="px-5 py-2 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-sm font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
             >
               Use This Folder
             </button>
