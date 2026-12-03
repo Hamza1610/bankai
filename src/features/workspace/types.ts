@@ -5,6 +5,7 @@ export interface OpenEditorTab {
   savedContent: string;
   isDirty: boolean;
   cursorLine: number;
+  kind?: 'file' | 'terminal';
 }
 
 export interface HighlightRange {
