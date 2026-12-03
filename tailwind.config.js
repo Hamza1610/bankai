@@ -9,18 +9,19 @@ export default {
     extend: {
       colors: {
         app: {
-          bg: '#171c26',
-          surface: '#1f2430',
-          elevated: '#252b3a',
-          editor: '#14171f',
-          highlight: '#4066b3',
-          border: '#2b3245',
-          borderFocus: '#4e5d78',
+          bg: 'rgb(var(--bg-app-rgb) / <alpha-value>)',
+          surface: 'rgb(var(--bg-surface-rgb) / <alpha-value>)',
+          sidebar: 'rgb(var(--bg-sidebar-rgb) / <alpha-value>)',
+          elevated: 'rgb(var(--bg-surface-elevated-rgb) / <alpha-value>)',
+          editor: 'rgb(var(--bg-editor-rgb) / <alpha-value>)',
+          highlight: 'rgb(var(--bg-highlight-rgb) / <alpha-value>)',
+          border: 'rgb(var(--border-subtle-rgb) / <alpha-value>)',
+          borderFocus: 'rgb(var(--border-focus-rgb) / <alpha-value>)',
         },
         text: {
-          primary: '#f8f9fa',
-          secondary: '#a0a8b9',
-          muted: '#878fa1',
+          primary: 'rgb(var(--text-primary-rgb) / <alpha-value>)',
+          secondary: 'rgb(var(--text-secondary-rgb) / <alpha-value>)',
+          muted: 'rgb(var(--text-muted-rgb) / <alpha-value>)',
         },
         accent: {
           blue: '#3b82f6',
