@@ -48,7 +48,11 @@ export function ensureJsonObject(data: unknown, providerLabel: string): Record<s
   return data as Record<string, any>;
 }
 
-export function createAiApiClient(baseUrl: string, headers: Record<string, string> = {}): AxiosInstance {
+export function createAiApiClient(
+  baseUrl: string,
+  headers: Record<string, string> = {},
+  timeoutMs: number = 12000
+): AxiosInstance {
   return axios.create({
     baseURL: baseUrl,
     headers: {
@@ -56,7 +60,7 @@ export function createAiApiClient(baseUrl: string, headers: Record<string, strin
       Accept: 'application/json',
       ...headers,
     },
-    timeout: 12000,
+    timeout: timeoutMs,
   });
 }
 
