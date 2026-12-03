@@ -209,37 +209,39 @@ export function App() {
     setIsSettingsOpen(true);
   };
 
-  if (isSettingsOpen) {
-    const backLabel =
-      viewMode === "workspace"
-        ? "Back to workspace"
-        : viewMode === "launcher"
-        ? "Back to launcher"
-        : "Back to setup";
+  const settingsBackLabel =
+    viewMode === "workspace"
+      ? "Back to workspace"
+      : viewMode === "launcher"
+      ? "Back to launcher"
+      : "Back to setup";
 
-    return (
-      <SettingsPage
-        initialTab={settingsTab}
-        backLabel={backLabel}
-        activeLlmConfig={activeLlmConfig}
-        connectedGitAccount={connectedGitAccount}
-        preferences={preferences}
-        onBack={() => setIsSettingsOpen(false)}
-        onTryVoicePartner={() => {
-          setIsSettingsOpen(false);
-          if (activeProject) {
-            setViewMode("workspace");
-            setOpenAiPanelSeq((s) => s + 1);
-          }
-        }}
-        onLlmConfigUpdated={(config) => setActiveLlmConfig(config)}
-        onGitAccountUpdated={(account) => setConnectedGitAccount(account)}
-        onPreferencesUpdated={(nextPrefs) => setPreferences(nextPrefs)}
-        onLocalHistoryCleared={() =>
-          setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: 0 } : prev))
+  const renderSettingsOverlay = () => (
+    <SettingsPage
+      initialTab={settingsTab}
+      backLabel={settingsBackLabel}
+      activeLlmConfig={activeLlmConfig}
+      connectedGitAccount={connectedGitAccount}
+      preferences={preferences}
+      onBack={() => setIsSettingsOpen(false)}
+      onTryVoicePartner={() => {
+        setIsSettingsOpen(false);
+        if (activeProject) {
+          setViewMode("workspace");
+          setOpenAiPanelSeq((s) => s + 1);
         }
-      />
-    );
+      }}
+      onLlmConfigUpdated={(config) => setActiveLlmConfig(config)}
+      onGitAccountUpdated={(account) => setConnectedGitAccount(account)}
+      onPreferencesUpdated={(nextPrefs) => setPreferences(nextPrefs)}
+      onLocalHistoryCleared={() =>
+        setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: 0 } : prev))
+      }
+    />
+  );
+
+  if (isSettingsOpen && (viewMode !== "workspace" || !activeProject)) {
+    return renderSettingsOverlay();
   }
 
   if (viewMode === "wizard") {
@@ -263,19 +265,24 @@ export function App() {
   }
 
   return (
-    <Workspace
-      project={activeProject}
-      profile={activeProfile}
-      initialTab={activeTab}
-      llmConfig={activeLlmConfig}
-      preferences={preferences}
-      openAiPanelSeq={openAiPanelSeq}
-      onOpenProject={() => setViewMode("launcher")}
-      onOpenSettings={() => openSettings("llm")}
-      onProjectSymbolCountChange={(count) =>
-        setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
-      }
-    />
+    <>
+      <div className={isSettingsOpen ? "hidden" : ""}>
+        <Workspace
+          project={activeProject}
+          profile={activeProfile}
+          initialTab={activeTab}
+          llmConfig={activeLlmConfig}
+          preferences={preferences}
+          openAiPanelSeq={openAiPanelSeq}
+          onOpenProject={() => setViewMode("launcher")}
+          onOpenSettings={() => openSettings("llm")}
+          onProjectSymbolCountChange={(count) =>
+            setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
+          }
+        />
+      </div>
+      {isSettingsOpen && renderSettingsOverlay()}
+    </>
   );
 }
 
