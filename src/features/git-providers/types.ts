@@ -30,7 +30,12 @@ export interface ValidationSuccess {
 export interface ValidationFailure {
   isValid: false;
   error: {
-    code: 'INVALID_CREDENTIALS' | 'INSUFFICIENT_SCOPES' | 'NETWORK_ERROR' | 'INVALID_INSTANCE_URL';
+    code:
+      | 'INVALID_CREDENTIALS'
+      | 'INSUFFICIENT_SCOPES'
+      | 'NETWORK_ERROR'
+      | 'INVALID_INSTANCE_URL'
+      | 'HUMAN_VERIFICATION_REQUIRED';
     message: string;
     details?: string;
   };
