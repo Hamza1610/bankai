@@ -1,4 +1,12 @@
-import { ILlmProviderClient, LlmModelInfo, LlmProviderType, LlmTestResult, RoleMapping } from './types';
+import {
+  ILlmProviderClient,
+  LlmChatRequest,
+  LlmChatResult,
+  LlmModelInfo,
+  LlmProviderType,
+  LlmTestResult,
+  RoleMapping,
+} from './types';
 import {
   createAiApiClient,
   ensureJsonObject,
@@ -80,6 +88,42 @@ export class CustomClient implements ILlmProviderClient {
         } as LlmModelInfo;
       })
       .filter((m: LlmModelInfo | null): m is LlmModelInfo => m !== null);
+  }
+
+  async sendChat(request: LlmChatRequest): Promise<LlmChatResult> {
+    const start = performance.now();
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      const headers: Record<string, string> = {};
+      if (request.apiKey && request.apiKey.trim().length > 0) {
+        headers['Authorization'] = `Bearer ${request.apiKey.trim()}`;
+      }
+
+      const client = createAiApiClient(endpoint, headers, 120000);
+      const response = await client.post('/chat/completions', {
+        model: request.model,
+        messages: request.messages,
+        max_tokens: request.maxTokens ?? 2048,
+      });
+
+      const payload = ensureJsonObject(response.data, 'Custom endpoint');
+      const content = payload.choices?.[0]?.message?.content;
+
+      if (typeof content !== 'string' || content.trim().length === 0) {
+        throw new InvalidApiResponseError(
+          'Custom endpoint /chat/completions did not return valid message content.'
+        );
+      }
+
+      return {
+        success: true,
+        content,
+        model: typeof payload.model === 'string' ? payload.model : request.model,
+        latencyMs: Math.round(performance.now() - start),
+      };
+    } catch (err) {
+      return handleAiAxiosError(err, 'Custom endpoint chat request failed');
+    }
   }
 
   getDefaultRoleMapping(selectedModelId: string, availableModels?: LlmModelInfo[]): RoleMapping {
