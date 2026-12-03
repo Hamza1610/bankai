@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ShieldCheck, X } from 'lucide-react';
 import { TopMenuBar, TopMenuActionId } from '@/components/common/TopMenuBar';
 import { ActivityBar, ActivityTab } from '@/components/common/ActivityBar';
 import { StatusBar } from '@/components/common/StatusBar';
+import { SplitHandle } from '@/components/common/SplitHandle';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
@@ -129,6 +130,114 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [quickOpenMode, setQuickOpenMode] = useState<QuickOpenMode | null>(null);
   const [fontSizePx, setFontSizePx] = useState(preferences?.editorFontSize ?? 14);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
+  const [bottomMaximized, setBottomMaximized] = useState(false);
+  const [editorTermCount, setEditorTermCount] = useState(1);
+
+  const workspaceRowRef = useRef<HTMLDivElement>(null);
+  const centerColRef = useRef<HTMLDivElement>(null);
+
+  const [sidebarWidthPx, setSidebarWidthPx] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('bankai.layout.sidebarWidthPx');
+      const parsed = saved ? Number(saved) : NaN;
+      return Number.isFinite(parsed) && parsed >= 120 ? parsed : 256;
+    } catch {
+      return 256;
+    }
+  });
+  const [aiPanelWidthPx, setAiPanelWidthPx] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('bankai.layout.aiPanelWidthPx');
+      const parsed = saved ? Number(saved) : NaN;
+      return Number.isFinite(parsed) && parsed >= 150 ? parsed : 360;
+    } catch {
+      return 360;
+    }
+  });
+  const [bottomPanelHeightPx, setBottomPanelHeightPx] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('bankai.layout.bottomPanelHeightPx');
+      const parsed = saved ? Number(saved) : NaN;
+      return Number.isFinite(parsed) && parsed >= 80 ? parsed : 208;
+    } catch {
+      return 208;
+    }
+  });
+
+  const sidebarWidthRef = useRef(sidebarWidthPx);
+  const aiPanelWidthRef = useRef(aiPanelWidthPx);
+  const bottomHeightRef = useRef(bottomPanelHeightPx);
+
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidthPx;
+    aiPanelWidthRef.current = aiPanelWidthPx;
+    bottomHeightRef.current = bottomPanelHeightPx;
+    try {
+      localStorage.setItem('bankai.layout.sidebarWidthPx', String(sidebarWidthPx));
+      localStorage.setItem('bankai.layout.aiPanelWidthPx', String(aiPanelWidthPx));
+      localStorage.setItem('bankai.layout.bottomPanelHeightPx', String(bottomPanelHeightPx));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, [sidebarWidthPx, aiPanelWidthPx, bottomPanelHeightPx]);
+
+  const getRowWidth = () =>
+    workspaceRowRef.current && workspaceRowRef.current.clientWidth > 0
+      ? workspaceRowRef.current.clientWidth
+      : typeof window !== 'undefined' && window.innerWidth > 0
+      ? window.innerWidth
+      : 1280;
+
+  const getColHeight = () =>
+    centerColRef.current && centerColRef.current.clientHeight > 0
+      ? centerColRef.current.clientHeight
+      : typeof window !== 'undefined' && window.innerHeight > 0
+      ? window.innerHeight
+      : 800;
+
+  const handleSidebarDelta = (d: number) => {
+    const maxW = Math.max(400, getRowWidth() - 88);
+    const raw = sidebarWidthRef.current + d;
+    if (raw < 110) {
+      sidebarWidthRef.current = 256;
+      setSidebarWidthPx(256);
+      setSidebarOpen(false);
+      return;
+    }
+    const next = Math.min(maxW, raw);
+    sidebarWidthRef.current = next;
+    setSidebarWidthPx(next);
+  };
+
+  const handleAiPanelDelta = (d: number) => {
+    const maxW = Math.max(400, getRowWidth() - 88);
+    const raw = aiPanelWidthRef.current - d;
+    if (raw < 140) {
+      aiPanelWidthRef.current = 360;
+      setAiPanelWidthPx(360);
+      setAiPanelOpen(false);
+      return;
+    }
+    const next = Math.min(maxW, raw);
+    aiPanelWidthRef.current = next;
+    setAiPanelWidthPx(next);
+  };
+
+  const handleBottomPanelDelta = (d: number) => {
+    const maxH = Math.max(320, getColHeight() - 40);
+    const raw = bottomHeightRef.current - d;
+    if (raw < 72) {
+      bottomHeightRef.current = 208;
+      setBottomPanelHeightPx(208);
+      setBottomMaximized(false);
+      setBottomCollapsed(true);
+      return;
+    }
+    setBottomMaximized(false);
+    const next = Math.min(maxH, raw);
+    bottomHeightRef.current = next;
+    setBottomPanelHeightPx(next);
+  };
 
   useEffect(() => {
     if (preferences?.editorFontSize) {
@@ -337,7 +446,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         }
         return next;
       });
-      void service.closeOpenTab(project.id, relativePath).catch(() => {});
+      if (!relativePath.startsWith('__bankai_terminal__:')) {
+        void service.closeOpenTab(project.id, relativePath).catch(() => {});
+      }
     },
     [activeFilePath, project.id, service]
   );
@@ -355,7 +466,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const handleSaveFile = useCallback(
     async (relativePath: string) => {
       const target = openTabs.find((t) => t.relativePath === relativePath);
-      if (!target) return;
+      if (!target || target.kind === 'terminal') return;
       try {
         await service.writeWorkspaceFile(project.localPath, relativePath, target.content);
         setOpenTabs((prev) =>
@@ -482,6 +593,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         setBottomTab('terminal');
         setNewTerminalSeq((n) => n + 1);
         break;
+      case 'new-terminal-editor': {
+        const termId = `__bankai_terminal__:${Date.now()}-${editorTermCount}`;
+        const label = editorTermCount === 1 ? 'Terminal' : `Terminal ${editorTermCount}`;
+        setEditorTermCount((c) => c + 1);
+        setOpenTabs((prev) => [
+          ...prev,
+          {
+            relativePath: termId,
+            fileName: label,
+            content: '',
+            savedContent: '',
+            isDirty: false,
+            cursorLine: 1,
+            kind: 'terminal',
+          },
+        ]);
+        setActiveFilePath(termId);
+        setBottomMaximized(false);
+        break;
+      }
       case 'clear-terminal':
         setClearTerminalSeq((n) => n + 1);
         break;
@@ -564,7 +695,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         onToggleAiPanel={() => setAiPanelOpen((p) => !p)}
       />
 
-      <div className="flex flex-1 overflow-hidden min-h-0">
+      <div ref={workspaceRowRef} className="flex flex-1 overflow-hidden min-h-0">
         <ActivityBar
           activeTab={activeTab}
           sidebarOpen={sidebarOpen}
@@ -573,55 +704,83 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         />
 
         {sidebarOpen && (
-          <PrimarySidebar
-            activeTab={activeTab}
-            project={{ ...project, astSymbolCount: symbolCount }}
-            profile={profile}
-            fileTree={fileTree}
-            openTabs={openTabs}
-            activeFilePath={activeFilePath}
-            gitStatus={gitStatus}
-            isIndexing={isIndexing}
-            onOpenFile={(rel, line) => void handleOpenFile(rel, line)}
-            onCloseTab={handleCloseTab}
-            onRefreshTree={() => void refreshTree()}
-            onReindexProject={() => void runIndex()}
-            onRefreshGitStatus={() => void refreshGit()}
-            onViewFileDiff={(rel) => void handleViewFileDiff(rel)}
-            onSearchText={(q) => service.searchWorkspaceText(project.localPath, q)}
-            onSearchSymbols={(q) => service.queryIndexedSymbols(project.id, q)}
-            onRunTerminalCommand={handleRunTerminalCommand}
-            onOpenPolicyGuide={() => setShowPolicyModal(true)}
-          />
+          <>
+            <PrimarySidebar
+              activeTab={activeTab}
+              project={{ ...project, astSymbolCount: symbolCount }}
+              profile={profile}
+              fileTree={fileTree}
+              openTabs={openTabs}
+              activeFilePath={activeFilePath}
+              gitStatus={gitStatus}
+              isIndexing={isIndexing}
+              widthPx={sidebarWidthPx}
+              onOpenFile={(rel, line) => void handleOpenFile(rel, line)}
+              onCloseTab={handleCloseTab}
+              onRefreshTree={() => void refreshTree()}
+              onReindexProject={() => void runIndex()}
+              onRefreshGitStatus={() => void refreshGit()}
+              onViewFileDiff={(rel) => void handleViewFileDiff(rel)}
+              onSearchText={(q) => service.searchWorkspaceText(project.localPath, q)}
+              onSearchSymbols={(q) => service.queryIndexedSymbols(project.id, q)}
+              onRunTerminalCommand={handleRunTerminalCommand}
+              onOpenPolicyGuide={() => setShowPolicyModal(true)}
+            />
+            <SplitHandle
+              orientation="vertical"
+              ariaLabel="Resize Primary Sidebar"
+              onDelta={handleSidebarDelta}
+              onReset={() => {
+                sidebarWidthRef.current = 256;
+                setSidebarWidthPx(256);
+              }}
+            />
+          </>
         )}
 
         {/* Center Editor + Terminal Split */}
-        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          <CodeEditor
-            tabs={openTabs}
-            activeFilePath={activeFilePath}
-            highlightRange={highlightRange}
-            scrollRequest={scrollRequest}
-            fontSizePx={fontSizePx}
-            findInFileOpen={findInFileOpen}
-            onCloseFindInFile={() => setFindInFileOpen(false)}
-            onSelectTab={(rel) => setActiveFilePath(rel)}
-            onCloseTab={handleCloseTab}
-            onChangeContent={handleChangeContent}
-            onSaveFile={(rel) => void handleSaveFile(rel)}
-            onSelectLineRange={(rel, start, end) =>
-              setHighlightRange({ relativePath: rel, startLine: start, endLine: end })
-            }
-            onAskPartnerSelection={(rel, start, end) => {
-              setAiPanelOpen(true);
-              setPendingContextRequest({
-                relativePath: rel,
-                startLine: start,
-                endLine: end,
-                seq: Date.now(),
-              });
-            }}
-          />
+        <div ref={centerColRef} className="flex-1 flex flex-col overflow-hidden min-w-0">
+          <div className={bottomMaximized && !bottomCollapsed ? 'hidden' : 'flex-1 flex flex-col overflow-hidden min-h-0'}>
+            <CodeEditor
+              tabs={openTabs}
+              activeFilePath={activeFilePath}
+              highlightRange={highlightRange}
+              scrollRequest={scrollRequest}
+              fontSizePx={fontSizePx}
+              projectPath={project.localPath}
+              theme={preferences?.theme ?? 'dark'}
+              findInFileOpen={findInFileOpen}
+              onCloseFindInFile={() => setFindInFileOpen(false)}
+              onSelectTab={(rel) => setActiveFilePath(rel)}
+              onCloseTab={handleCloseTab}
+              onChangeContent={handleChangeContent}
+              onSaveFile={(rel) => void handleSaveFile(rel)}
+              onSelectLineRange={(rel, start, end) =>
+                setHighlightRange({ relativePath: rel, startLine: start, endLine: end })
+              }
+              onAskPartnerSelection={(rel, start, end) => {
+                setAiPanelOpen(true);
+                setPendingContextRequest({
+                  relativePath: rel,
+                  startLine: start,
+                  endLine: end,
+                  seq: Date.now(),
+                });
+              }}
+            />
+          </div>
+
+          {!bottomCollapsed && !bottomMaximized && (
+            <SplitHandle
+              orientation="horizontal"
+              ariaLabel="Resize Terminal Panel"
+              onDelta={handleBottomPanelDelta}
+              onReset={() => {
+                bottomHeightRef.current = 208;
+                setBottomPanelHeightPx(208);
+              }}
+            />
+          )}
 
           <TerminalPanel
             projectPath={project.localPath}
@@ -630,6 +789,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             outputLogs={outputLogs}
             problems={problems}
             fontSizePx={fontSizePx}
+            heightPx={bottomPanelHeightPx}
+            theme={preferences?.theme ?? 'dark'}
+            isMaximized={bottomMaximized}
             pendingCommand={pendingCommand}
             clearSeq={clearTerminalSeq}
             newTerminalSeq={newTerminalSeq}
@@ -637,7 +799,14 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               setBottomTab(tab);
               setBottomCollapsed(false);
             }}
-            onToggleCollapse={() => setBottomCollapsed((p) => !p)}
+            onToggleCollapse={() => {
+              setBottomCollapsed((p) => !p);
+              setBottomMaximized(false);
+            }}
+            onToggleMaximize={() => {
+              setBottomCollapsed(false);
+              setBottomMaximized((m) => !m);
+            }}
             onLog={appendLog}
           />
         </div>
@@ -650,16 +819,27 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               onClick={() => setAiPanelOpen(true)}
               title="Open AI Partner Panel"
               aria-label="Open AI Partner Panel"
-              className="p-1.5 rounded-lg text-[#598cf2] hover:bg-[#252b3a] cursor-pointer"
+              className="p-1.5 rounded-lg text-[#598cf2] hover:bg-app-elevated cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
         ) : (
-          <aside
-            aria-label="AI Partner Panel"
-            className="w-80 lg:w-96 bg-app-surface border-l border-app-border flex flex-col overflow-hidden shrink-0"
-          >
+          <>
+            <SplitHandle
+              orientation="vertical"
+              ariaLabel="Resize AI Partner Panel"
+              onDelta={handleAiPanelDelta}
+              onReset={() => {
+                aiPanelWidthRef.current = 360;
+                setAiPanelWidthPx(360);
+              }}
+            />
+            <aside
+              aria-label="AI Partner Panel"
+              style={{ width: `${aiPanelWidthPx}px` }}
+              className="bg-app-surface border-l border-app-border flex flex-col overflow-hidden shrink-0"
+            >
             {renderAiPartnerPanel ? (
               renderAiPartnerPanel({
                 activeFile: activeEditorTab,
@@ -684,6 +864,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               />
             )}
           </aside>
+          </>
         )}
       </div>
 
@@ -699,8 +880,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             ? `${symbolCount} symbols indexed`
             : 'Index ready'
         }
-        onOpenProject={onOpenProject}
-        onOpenSettings={onOpenSettings}
       />
 
       <QuickOpenModal
@@ -719,7 +898,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           aria-modal="true"
           aria-label="Contribution Policy"
         >
-          <div className="w-full max-w-lg bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl text-white">
+          <div className="w-full max-w-lg bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl text-text-primary">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-amber-400" />
@@ -728,23 +907,23 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPolicyModal(false)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-3 text-sm text-[#d1d5db]">
+            <div className="space-y-3 text-sm text-text-secondary">
               <p>
                 <strong>Active Policy Tier:</strong>{' '}
                 <span className="text-amber-400 font-semibold">{policyLabel}</span>
               </p>
-              <p className="text-[#a0a8b9]">
+              <p className="text-text-secondary">
                 Bankai enforces the Human Authorship Invariant: AI assists strictly with reading,
                 architectural walkthroughs, and navigating call sites. Commit messages and PR
                 descriptions remain 100% human-authored.
               </p>
               {profile?.sourcePath && (
-                <p className="text-xs font-mono text-[#878fa1]">
+                <p className="text-xs font-mono text-text-muted">
                   Detected from: {profile.sourcePath}
                 </p>
               )}
@@ -761,18 +940,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           aria-modal="true"
           aria-label="Git Diff"
         >
-          <div className="w-full max-w-2xl bg-[#1f2430] border border-[#2b3548] rounded-2xl p-5 shadow-2xl text-white max-h-[80vh] flex flex-col">
+          <div className="w-full max-w-2xl bg-app-surface border border-app-border rounded-2xl p-5 shadow-2xl text-text-primary max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-mono font-bold text-white">git diff -- {diffModal.path}</h3>
+              <h3 className="text-sm font-mono font-bold text-text-primary">git diff -- {diffModal.path}</h3>
               <button
                 type="button"
                 onClick={() => setDiffModal(null)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <pre className="flex-1 overflow-auto p-3 rounded-xl bg-[#14171f] border border-[#2b3245] font-mono text-xs text-[#d1d5db] whitespace-pre-wrap">
+            <pre className="flex-1 overflow-auto p-3 rounded-xl bg-app-editor border border-app-border font-mono text-xs text-text-secondary whitespace-pre-wrap">
               {diffModal.diff}
             </pre>
           </div>
