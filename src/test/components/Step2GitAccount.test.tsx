@@ -50,7 +50,7 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
     fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
     fireEvent.click(screen.getByRole('button', { name: /Connect account/i }));
 
-    expect(screen.getByText(/Enter your account name and access token to continue/i)).toBeInTheDocument();
+    expect(screen.getByText(/Enter your personal access token to continue/i)).toBeInTheDocument();
     expect(onAccountConnected).not.toHaveBeenCalled();
     expect(onNext).not.toHaveBeenCalled();
   });
@@ -75,9 +75,6 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
       );
 
       fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
-      fireEvent.change(screen.getByPlaceholderText(/Enter your account email or username/i), {
-        target: { value: 'satoshi' },
-      });
       fireEvent.change(screen.getByPlaceholderText(/Paste your personal access token/i), {
         target: { value: 'ghp_wrong_secret_123' },
       });
@@ -117,9 +114,6 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
       fireEvent.click(screen.getByText('gitlab.com'));
       fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
 
-      fireEvent.change(screen.getByPlaceholderText(/Enter your account email or username/i), {
-        target: { value: 'gitlab-dev' },
-      });
       fireEvent.change(screen.getByDisplayValue('https://gitlab.com'), {
         target: { value: server.url },
       });
@@ -162,9 +156,6 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
       fireEvent.click(screen.getByText('forgejo.org'));
       fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
 
-      fireEvent.change(screen.getByPlaceholderText(/Enter your account email or username/i), {
-        target: { value: 'gitea-user' },
-      });
       fireEvent.change(screen.getByDisplayValue('https://codeberg.org'), {
         target: { value: server.url },
       });
@@ -201,9 +192,6 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
     fireEvent.click(screen.getByText('forgejo.org'));
     fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
 
-    fireEvent.change(screen.getByPlaceholderText(/Enter your account email or username/i), {
-      target: { value: 'gitea-user' },
-    });
     fireEvent.change(screen.getByDisplayValue('https://codeberg.org'), {
       target: { value: deadUrl },
     });
@@ -251,11 +239,9 @@ describe('Step2GitAccount PAT Verification UI (Real HTTP Integration Tests)', ()
       fireEvent.click(screen.getByText('forgejo.org'));
       fireEvent.click(screen.getByRole('button', { name: /Use a personal access token instead/i }));
 
-      const accountInput = screen.getByPlaceholderText(/Enter your account email or username/i);
       const urlInput = screen.getByDisplayValue('https://codeberg.org');
       const tokenInput = screen.getByPlaceholderText(/Paste your personal access token/i);
 
-      fireEvent.change(accountInput, { target: { value: 'alice_gitea' } });
       fireEvent.change(urlInput, { target: { value: server.url } });
       fireEvent.change(tokenInput, { target: { value: 'wrong_token' } });
       fireEvent.click(screen.getByRole('button', { name: /Connect account/i }));
