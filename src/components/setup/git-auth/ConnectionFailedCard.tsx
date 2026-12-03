@@ -18,41 +18,41 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
   retryLabel = 'Try authorization again',
 }) => {
   return (
-    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-app-surface border border-app-border flex items-center justify-center">
             <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+          <span className="text-xs font-semibold tracking-wider uppercase text-text-muted ml-1">
             SETUP / ACCOUNT ACCESS
           </span>
         </div>
 
-        <span className="text-sm font-medium text-[#878fa1]">Step 2 of 4</span>
+        <span className="text-sm font-medium text-text-muted">Step 2 of 4</span>
       </div>
 
       {/* Main Centered Failed Card */}
       <div className="w-full max-w-lg mx-auto my-auto">
-        <div className="bg-[#1f2430] border border-[#2b3245] rounded-2xl p-8 sm:p-9 shadow-2xl">
+        <div className="bg-app-surface border border-app-border rounded-2xl p-8 sm:p-9 shadow-2xl">
           {/* Amber Warning Close Badge */}
           <div className="w-12 h-12 rounded-full bg-amber-950/40 border border-amber-800/60 flex items-center justify-center text-amber-400 mb-6">
             <X className="w-6 h-6 stroke-[2.5]" />
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-bold text-white mb-2">
+          <h1 className="text-2xl sm:text-3xl font-bold text-text-primary mb-2">
             Connection not completed
           </h1>
 
-          <p className="text-sm sm:text-base text-[#a0a8b9] mb-6 leading-relaxed">
+          <p className="text-sm sm:text-base text-text-secondary mb-6 leading-relaxed">
             {errorMessage ||
               'No account access was granted. You can try again, choose another provider, or continue without connecting.'}
           </p>
 
           {/* Safety Notice Box */}
-          <div className="bg-[#161b26] border border-[#262e3d] rounded-xl p-4 text-xs sm:text-sm text-[#878fa1] mb-8">
+          <div className="bg-app-editor border border-app-border rounded-xl p-4 text-xs sm:text-sm text-text-muted mb-8">
             Your local projects and settings have not changed.
           </div>
 
@@ -67,7 +67,7 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
 
             <button
               onClick={onChangeProvider}
-              className="w-full py-3.5 px-6 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white font-medium text-sm transition-colors cursor-pointer"
+              className="w-full py-3.5 px-6 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary font-medium text-sm transition-colors cursor-pointer"
             >
               Choose another provider
             </button>
@@ -76,7 +76,7 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
           <div className="text-center pt-5">
             <button
               onClick={onSkip}
-              className="text-xs sm:text-sm text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+              className="text-xs sm:text-sm text-text-muted hover:text-text-primary transition-colors cursor-pointer"
             >
               Skip for now
             </button>
@@ -85,7 +85,7 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
       </div>
 
       {/* Bottom Subtitle Caption */}
-      <div className="w-full text-center text-xs text-[#878fa1] pt-6">
+      <div className="w-full text-center text-xs text-text-muted pt-6">
         You can always connect or change accounts later in Settings.
       </div>
     </div>
