@@ -31,7 +31,6 @@ export class GitLabClient implements IGitForgeClient {
       headers: {
         'PRIVATE-TOKEN': trimmed,
         Accept: 'application/json',
-        'User-Agent': 'Bankai-OSCE',
       },
     });
 
