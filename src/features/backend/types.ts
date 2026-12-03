@@ -229,3 +229,24 @@ export interface LocalDataStatsRecord {
   chatSessionCount: number;
   chatMessageCount: number;
 }
+
+export interface HttpProxyRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string | null;
+  timeoutMs?: number;
+}
+
+export interface HttpProxyResponse {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface HostVerificationResult {
+  verified: boolean;
+  origin: string;
+  cookieCount: number;
+}
