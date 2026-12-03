@@ -74,8 +74,8 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
       aria-modal="true"
       aria-label="Quick Open"
     >
-      <div className="w-full max-w-xl bg-[#1f2430] border border-[#2b3548] rounded-2xl shadow-2xl overflow-hidden text-white">
-        <div className="px-4 py-3 border-b border-[#2b3245] flex items-center gap-2.5">
+      <div className="w-full max-w-xl bg-app-surface border border-app-border rounded-2xl shadow-2xl overflow-hidden text-text-primary">
+        <div className="px-4 py-3 border-b border-app-border flex items-center gap-2.5">
           {mode === 'file' ? (
             <Search className="w-4 h-4 text-[#598cf2]" />
           ) : mode === 'symbol' ? (
@@ -93,11 +93,11 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Type a line number and press Enter..."
                 autoFocus
-                className="flex-1 bg-transparent text-sm font-mono text-white focus:outline-none"
+                className="flex-1 bg-transparent text-sm font-mono text-text-primary focus:outline-none"
               />
               <button
                 type="submit"
-                className="px-3 py-1 rounded bg-[#4b7beb] text-xs font-semibold cursor-pointer"
+                className="px-3 py-1 rounded bg-[#4b7beb] text-white text-xs font-semibold cursor-pointer"
               >
                 Jump
               </button>
@@ -113,7 +113,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
                   : 'Search indexed symbols across repository...'
               }
               autoFocus
-              className="flex-1 bg-transparent text-sm font-mono text-white focus:outline-none"
+              className="flex-1 bg-transparent text-sm font-mono text-text-primary focus:outline-none"
             />
           )}
 
@@ -121,17 +121,17 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Quick Open"
-            className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+            className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {mode !== 'line' && (
-          <div className="max-h-72 overflow-y-auto divide-y divide-[#222938]">
+          <div className="max-h-72 overflow-y-auto divide-y divide-app-border">
             {mode === 'file' &&
               (filteredFiles.length === 0 ? (
-                <div className="p-4 text-xs text-[#878fa1]">No matching files.</div>
+                <div className="p-4 text-xs text-text-muted">No matching files.</div>
               ) : (
                 filteredFiles.map((filePath) => (
                   <button
@@ -141,7 +141,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
                       onSelectFile(filePath);
                       onClose();
                     }}
-                    className="w-full px-4 py-2.5 flex items-center gap-2.5 hover:bg-[#2a406c] text-left text-xs font-mono text-[#d1d5db] hover:text-white cursor-pointer"
+                    className="w-full px-4 py-2.5 flex items-center gap-2.5 hover:bg-[#2a406c] text-left text-xs font-mono text-text-secondary hover:text-white cursor-pointer"
                   >
                     <FileCode2 className="w-3.5 h-3.5 text-[#598cf2] shrink-0" />
                     <span className="truncate">{filePath}</span>
@@ -151,7 +151,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
 
             {mode === 'symbol' &&
               (symbols.length === 0 ? (
-                <div className="p-4 text-xs text-[#878fa1]">
+                <div className="p-4 text-xs text-text-muted">
                   No indexed symbols found. Click Re-index in Explorer first.
                 </div>
               ) : (
@@ -163,15 +163,15 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
                       onSelectFile(sym.relativePath, sym.startLine);
                       onClose();
                     }}
-                    className="w-full px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#2a406c] text-left text-xs cursor-pointer"
+                    className="w-full px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#2a406c] text-left text-xs text-text-secondary hover:text-white cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <p className="font-mono text-white truncate">{sym.symbolName}</p>
-                      <p className="text-[11px] text-[#878fa1] truncate">
+                      <p className="font-mono text-text-primary truncate">{sym.symbolName}</p>
+                      <p className="text-[11px] text-text-muted truncate">
                         {sym.relativePath}:{sym.startLine}
                       </p>
                     </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#14171f] text-[#598cf2] border border-[#2b3245] shrink-0">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-app-editor text-[#598cf2] border border-app-border shrink-0">
                       {sym.kind}
                     </span>
                   </button>
