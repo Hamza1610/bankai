@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosInstance, CreateAxiosDefaults } from 'axios';
+import { createTauriAwareAdapter } from '@/features/backend/httpAdapter';
 import { GitValidationResult } from './types';
 
 export function normalizeGitInstanceUrl(rawUrl: string): { ok: true; url: string } | { ok: false; error: GitValidationResult } {
@@ -48,22 +49,57 @@ export function normalizeGitInstanceUrl(rawUrl: string): { ok: true; url: string
   return { ok: true, url: trimmed.replace(/\/+$/, '') };
 }
 
+export function sanitizeGitAuthMessage(rawMessage: string | undefined): string | undefined {
+  if (!rawMessage) return undefined;
+  const lower = rawMessage.toLowerCase();
+  // Forgejo/Gitea concatenates internal auth middleware failures (including token SHA/raw token)
+  if (
+    lower.includes('invalid number of segments') ||
+    lower.includes('access token does not exist') ||
+    lower.includes('parse jwt error') ||
+    lower.includes('task with token')
+  ) {
+    return 'Authentication rejected by this server. Verify your personal access token and confirm Instance URL matches the server where the token was created.';
+  }
+  return rawMessage;
+}
+
 export function createApiClient(config: CreateAxiosDefaults): AxiosInstance {
+  const adapter = createTauriAwareAdapter();
   return axios.create({
     timeout: 10000,
+    ...(adapter ? { adapter } : {}),
     ...config,
   });
 }
 
 export function handleAxiosError(err: unknown, defaultMessage: string): GitValidationResult {
   if (axios.isAxiosError(err)) {
-    const axiosErr = err as AxiosError<{ message?: string; error?: string }>;
+    const axiosErr = err as AxiosError<{ message?: string; error?: string } | string>;
     const status = axiosErr.response?.status;
     const data = axiosErr.response?.data;
-    const serverMessage =
-      typeof data === 'object' && data !== null ? data.message || data.error : undefined;
+    const serverMessage = sanitizeGitAuthMessage(
+      typeof data === 'object' && data !== null ? data.message || data.error : undefined
+    );
 
     if (status === 401 || status === 403) {
+      if (
+        status === 403 &&
+        typeof data === 'string' &&
+        (/verify you.*human|proof.?of.?work|captcha|just a moment/i.test(data) ||
+          data.trim().startsWith('<'))
+      ) {
+        return {
+          isValid: false,
+          error: {
+            code: 'HUMAN_VERIFICATION_REQUIRED',
+            message:
+              'This server requires an HTTP 403 anti-bot / human-verification check before accepting API requests.',
+            details: `HTTP 403 HTML challenge at ${axiosErr.config?.baseURL || axiosErr.config?.url || 'host'}`,
+          },
+        };
+      }
+
       return {
         isValid: false,
         error: {
