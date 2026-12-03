@@ -38,7 +38,6 @@ export class ForgejoClient implements IGitForgeClient {
       headers: {
         Authorization: `token ${trimmed}`,
         Accept: 'application/json',
-        'User-Agent': 'Bankai-OSCE',
       },
     });
 
