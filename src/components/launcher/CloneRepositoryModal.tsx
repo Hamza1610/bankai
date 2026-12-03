@@ -163,36 +163,36 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
       aria-modal="true"
       aria-labelledby="clone-modal-title"
     >
-      <div className="w-full max-w-lg bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 sm:p-7 shadow-2xl text-white">
+      <div className="w-full max-w-lg bg-app-surface border border-app-border rounded-2xl p-6 sm:p-7 shadow-2xl text-text-primary">
         <div className="flex items-center justify-between mb-4">
-          <h2 id="clone-modal-title" className="text-xl font-bold text-white">
+          <h2 id="clone-modal-title" className="text-xl font-bold text-text-primary">
             Clone repository from URL
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={isCloning}
-            className="p-1.5 rounded-lg text-[#878fa1] hover:text-white hover:bg-[#252b3a] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-app-elevated transition-colors cursor-pointer"
             aria-label="Close clone dialog"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <p className="text-sm text-[#a0a8b9] mb-4">
+        <p className="text-sm text-text-secondary mb-4">
           Clone a remote Git repository to any local directory outside Bankai and index it for policy-aware exploration.
         </p>
 
         {gitEnv && (
-          <div className="mb-4 px-3.5 py-2 rounded-xl bg-[#14171f] border border-[#2b3245] flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-2 text-[#a0a8b9]">
+          <div className="mb-4 px-3.5 py-2 rounded-xl bg-app-editor border border-app-border flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-2 text-text-secondary">
               <Terminal className="w-3.5 h-3.5 text-[#598cf2]" />
               {gitEnv.gitInstalled
                 ? `Detected ${gitEnv.gitVersion || 'git'}`
                 : 'Git CLI not detected on PATH'}
             </span>
             {gitEnv.userName && (
-              <span className="text-[#878fa1] font-mono truncate max-w-[180px]">
+              <span className="text-text-muted font-mono truncate max-w-[180px]">
                 {gitEnv.userName}
               </span>
             )}
@@ -203,7 +203,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
           <div>
             <label
               htmlFor="clone-remote-url"
-              className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2"
+              className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2"
             >
               REPOSITORY URL
             </label>
@@ -214,7 +214,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
               onChange={(e) => handleUrlChange(e.target.value)}
               placeholder="https://github.com/bitcoin/bitcoin.git"
               disabled={isCloning}
-              className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-sm font-mono focus:outline-none focus:border-[#598cf2]"
+              className="w-full px-4 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-sm font-mono focus:outline-none focus:border-[#598cf2]"
             />
           </div>
 
@@ -222,7 +222,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
             <div>
               <label
                 htmlFor="clone-provider-hint"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2"
+                className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2"
               >
                 GIT FORGE / PROVIDER
               </label>
@@ -231,7 +231,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
                 value={providerHint}
                 onChange={(e) => setProviderHint(e.target.value)}
                 disabled={isCloning}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-sm focus:outline-none focus:border-[#598cf2]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-text-primary text-sm focus:outline-none focus:border-[#598cf2]"
               >
                 <option value="auto">Auto-detect from URL</option>
                 <option value="github">GitHub</option>
@@ -244,7 +244,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
             <div>
               <label
                 htmlFor="clone-branch"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2 flex items-center gap-1.5"
+                className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2 flex items-center gap-1.5"
               >
                 <GitBranch className="w-3.5 h-3.5" />
                 <span>BRANCH (OPTIONAL)</span>
@@ -256,7 +256,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
                 onChange={(e) => setBranch(e.target.value)}
                 placeholder="Default branch"
                 disabled={isCloning}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-sm font-mono focus:outline-none focus:border-[#598cf2]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-text-primary text-sm font-mono focus:outline-none focus:border-[#598cf2]"
               />
             </div>
           </div>
@@ -264,7 +264,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
           <div>
             <label
               htmlFor="clone-destination-dir"
-              className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2"
+              className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2"
             >
               DESTINATION FOLDER
             </label>
@@ -282,13 +282,13 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
                   defaultHomeDir ? `${defaultHomeDir}/projects/repo` : '/home/user/projects/bitcoin'
                 }
                 disabled={isCloning}
-                className="flex-1 px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-sm font-mono focus:outline-none focus:border-[#598cf2]"
+                className="flex-1 px-4 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-sm font-mono focus:outline-none focus:border-[#598cf2]"
               />
               <button
                 type="button"
                 onClick={handleBrowse}
                 disabled={isCloning}
-                className="px-3.5 py-3 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-sm font-medium text-[#d1d5db] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="px-3.5 py-3 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-sm font-medium text-text-secondary flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
                 <FolderOpen className="w-4 h-4" />
                 <span>Browse</span>
@@ -311,7 +311,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
               type="button"
               onClick={onClose}
               disabled={isCloning}
-              className="px-5 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary text-sm font-medium transition-colors cursor-pointer"
             >
               Cancel
             </button>
