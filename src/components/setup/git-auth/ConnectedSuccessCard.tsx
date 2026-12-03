@@ -30,7 +30,7 @@ export const ConnectedSuccessCard: React.FC<ConnectedSuccessCardProps> = ({
   const renderProviderIcon = () => {
     if (provider === 'github') {
       return (
-        <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-white">
+        <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-text-primary">
           <GitHubIcon className="w-5 h-5" />
         </div>
       );
@@ -50,44 +50,44 @@ export const ConnectedSuccessCard: React.FC<ConnectedSuccessCardProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-app-surface border border-app-border flex items-center justify-center">
             <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+          <span className="text-xs font-semibold tracking-wider uppercase text-text-muted ml-1">
             SETUP / ACCOUNT ACCESS
           </span>
         </div>
 
-        <span className="text-sm font-medium text-[#878fa1]">Step 2 of 4</span>
+        <span className="text-sm font-medium text-text-muted">Step 2 of 4</span>
       </div>
 
       {/* Main Centered Success Card */}
       <div className="w-full max-w-lg mx-auto my-auto">
-        <div className="bg-[#1f2430] border border-[#2b3245] rounded-2xl p-8 sm:p-9 shadow-2xl">
+        <div className="bg-app-surface border border-app-border rounded-2xl p-8 sm:p-9 shadow-2xl">
           {/* Green Check Badge */}
           <div className="w-12 h-12 rounded-full bg-emerald-950/60 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-6">
             <Check className="w-6 h-6 stroke-[2.5]" />
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-bold text-white mb-2">
+          <h1 className="text-2xl sm:text-3xl font-bold text-text-primary mb-2">
             {getProviderName()} is connected
           </h1>
 
-          <p className="text-sm sm:text-base text-[#a0a8b9] mb-6 leading-relaxed">
+          <p className="text-sm sm:text-base text-text-secondary mb-6 leading-relaxed">
             Your account is ready. Bring project context into Bankai and stay in control of every contribution.
           </p>
 
           {/* Connected Account Box */}
-          <div className="bg-[#161b26] border border-[#262e3d] rounded-xl p-4 flex items-center justify-between mb-8">
+          <div className="bg-app-editor border border-app-border rounded-xl p-4 flex items-center justify-between mb-8">
             <div className="flex items-center gap-3.5">
               {renderProviderIcon()}
               <div>
-                <p className="text-base font-semibold text-white">
+                <p className="text-base font-semibold text-text-primary">
                   {getProviderName()}
                 </p>
                 {username && (
@@ -112,7 +112,7 @@ export const ConnectedSuccessCard: React.FC<ConnectedSuccessCardProps> = ({
 
             <button
               onClick={onDisconnect}
-              className="w-full py-3.5 px-6 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white font-medium text-sm transition-colors cursor-pointer"
+              className="w-full py-3.5 px-6 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary font-medium text-sm transition-colors cursor-pointer"
             >
               Disconnect and go back
             </button>
@@ -121,7 +121,7 @@ export const ConnectedSuccessCard: React.FC<ConnectedSuccessCardProps> = ({
       </div>
 
       {/* Bottom Subtitle Caption */}
-      <div className="w-full text-center text-xs text-[#878fa1] pt-6">
+      <div className="w-full text-center text-xs text-text-muted pt-6">
         Connection credentials are encrypted locally on this device.
       </div>
     </div>
