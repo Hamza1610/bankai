@@ -39,6 +39,29 @@ export interface LlmTestFailure {
 
 export type LlmTestResult = LlmTestSuccess | LlmTestFailure;
 
+export interface LlmChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface LlmChatRequest {
+  apiKey: string;
+  model: string;
+  messages: LlmChatMessage[];
+  endpointUrl?: string;
+  maxTokens?: number;
+  temperature?: number;
+}
+
+export interface LlmChatSuccess {
+  success: true;
+  content: string;
+  model: string;
+  latencyMs: number;
+}
+
+export type LlmChatResult = LlmChatSuccess | LlmTestFailure;
+
 export interface ILlmProviderClient {
   readonly provider: LlmProviderType;
   readonly defaultEndpoint: string;
@@ -46,4 +69,5 @@ export interface ILlmProviderClient {
   testConnection(apiKey: string, endpointUrl?: string): Promise<LlmTestResult>;
   listModels(apiKey: string, endpointUrl?: string): Promise<LlmModelInfo[]>;
   getDefaultRoleMapping(selectedModelId: string, availableModels?: LlmModelInfo[]): RoleMapping;
+  sendChat(request: LlmChatRequest): Promise<LlmChatResult>;
 }
