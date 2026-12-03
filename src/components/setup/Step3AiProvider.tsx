@@ -197,22 +197,22 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
   const currentSelectedModel = selectedModels[selectedProvider];
 
   return (
-    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-app-surface border border-app-border flex items-center justify-center">
             <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <span className="text-xs font-semibold tracking-wider text-[#878fa1] ml-1">
+          <span className="text-xs font-semibold tracking-wider text-text-muted ml-1">
             Setup · Step 3 of 4
           </span>
         </div>
 
         <button
           onClick={onNext}
-          className="text-sm font-medium text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+          className="text-sm font-medium text-text-muted hover:text-text-primary transition-colors cursor-pointer"
         >
           Skip for now
         </button>
@@ -222,20 +222,20 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
       <div className="w-full my-auto py-4">
         {/* Title Block */}
         <div className="mb-8">
-          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-white tracking-tight mb-2">
+          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-text-primary tracking-tight mb-2">
             Add LLM Provider
           </h1>
-          <p className="text-base sm:text-lg text-[#a0a8b9]">
+          <p className="text-base sm:text-lg text-text-secondary">
             Keys are stored encrypted locally with Stronghold. Map roles to models later in Settings.
           </p>
         </div>
 
         {/* Outer Elevated Card Container */}
-        <div className="bg-[#1c2230]/70 border border-[#2b3548] rounded-2xl p-7 lg:p-9 shadow-xl">
+        <div className="bg-app-elevated/70 border border-app-border rounded-2xl p-7 lg:p-9 shadow-xl">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-start">
             {/* Left Column: Providers List */}
             <div className="md:col-span-4 lg:col-span-4 space-y-3">
-              <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3">
+              <p className="text-xs font-bold tracking-wider text-text-muted uppercase mb-3">
                 PROVIDERS
               </p>
 
@@ -249,19 +249,19 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                       onClick={() => handleProviderSelect(p.id)}
                       className={`p-4 rounded-xl border cursor-pointer transition-all ${
                         isSelected
-                          ? 'bg-[#2a406c] border-[#4b7beb] shadow-md'
-                          : 'bg-[#151923] border-[#262e3d] hover:bg-[#1a2130] hover:border-[#333d50]'
+                          ? 'bg-[#2a406c] text-white border-[#4b7beb] shadow-md'
+                          : 'bg-app-sidebar border-app-border hover:bg-app-elevated text-text-primary'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-base font-semibold text-white leading-tight">
+                        <p className="text-base font-semibold leading-tight">
                           {p.name}
                         </p>
                         {isVerified && (
                           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                         )}
                       </div>
-                      <p className="text-xs text-[#a0a8b9] mt-1">
+                      <p className="text-xs text-text-secondary mt-1">
                         {p.subtitle}
                       </p>
                     </div>
@@ -273,10 +273,10 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
             {/* Right Column: Active Provider Configuration */}
             <div className="md:col-span-8 lg:col-span-8 space-y-6">
               <div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-white">
+                <h2 className="text-2xl sm:text-3xl font-bold text-text-primary">
                   {activeProvider.name}
                 </h2>
-                <p className="text-sm text-[#878fa1] mt-1">
+                <p className="text-sm text-text-muted mt-1">
                   Models and role mappings are loaded directly from the live provider endpoint
                 </p>
               </div>
@@ -285,7 +285,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
               <div className="space-y-5">
                 {/* API Key or Endpoint */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
                     {isUrlField ? 'ENDPOINT URL' : 'API KEY'}
                   </label>
                   <div className="relative flex items-center">
@@ -300,13 +300,13 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                           ? 'sk-proj-...'
                           : activeProvider.defaultEndpoint || 'https://...'
                       }
-                      className="w-full pl-4 pr-12 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono focus:outline-none focus:border-[#598cf2]"
+                      className="w-full pl-4 pr-12 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-base font-mono focus:outline-none focus:border-[#598cf2]"
                     />
                     {!isUrlField && (
                       <button
                         type="button"
                         onClick={() => setShowKey(!showKey)}
-                        className="absolute right-3.5 p-1 text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+                        className="absolute right-3.5 p-1 text-text-muted hover:text-text-primary transition-colors cursor-pointer"
                         title={showKey ? 'Hide key' : 'Show key'}
                       >
                         {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -318,7 +318,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                 {/* Optional API Key for Custom OpenAI-compatible Endpoints */}
                 {selectedProvider === 'custom' && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
                       API KEY (OPTIONAL)
                     </label>
                     <div className="relative flex items-center">
@@ -327,12 +327,12 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                         value={customApiKey}
                         onChange={(e) => handleCustomApiKeyChange(e.target.value)}
                         placeholder="Optional Bearer token"
-                        className="w-full pl-4 pr-12 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono focus:outline-none focus:border-[#598cf2]"
+                        className="w-full pl-4 pr-12 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-base font-mono focus:outline-none focus:border-[#598cf2]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowKey(!showKey)}
-                        className="absolute right-3.5 p-1 text-[#878fa1] hover:text-white transition-colors cursor-pointer"
+                        className="absolute right-3.5 p-1 text-text-muted hover:text-text-primary transition-colors cursor-pointer"
                         title={showKey ? 'Hide key' : 'Show key'}
                       >
                         {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -343,7 +343,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
 
                 {/* Default Model (Strictly populated from API response) */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
                     DEFAULT MODEL
                   </label>
                   {currentModelList && currentModelList.length > 0 ? (
@@ -351,18 +351,18 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                       <select
                         value={currentSelectedModel || ''}
                         onChange={(e) => handleModelChange(e.target.value)}
-                        className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-white text-base font-mono appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
+                        className="w-full px-4 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-base font-mono appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
                       >
                         {currentModelList.map((m) => (
-                          <option key={m.id} value={m.id} className="bg-[#14171f] text-white font-mono">
+                          <option key={m.id} value={m.id} className="bg-app-editor text-text-primary font-mono">
                             {m.name || m.id} {m.supportsVoice ? '(Native Voice)' : ''}
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="absolute right-4 top-4 w-4 h-4 text-[#878fa1] pointer-events-none" />
+                      <ChevronDown className="absolute right-4 top-4 w-4 h-4 text-text-muted pointer-events-none" />
                     </div>
                   ) : (
-                    <div className="w-full px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-[#878fa1] text-base">
+                    <div className="w-full px-4 py-3 rounded-xl bg-app-editor border border-app-border text-text-muted text-base">
                       Test connection to fetch available models
                     </div>
                   )}
@@ -370,20 +370,20 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
 
                 {/* Role Mapping */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
                     ROLE MAPPING
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm text-[#d1d5db]">
-                      <span className="text-[#878fa1]">Explanation: </span>
-                      <span className={currentRoleMapping ? 'text-white font-medium' : 'text-[#878fa1]'}>
+                    <div className="px-4 py-3 rounded-xl bg-app-editor border border-app-border text-sm text-text-secondary">
+                      <span className="text-text-muted">Explanation: </span>
+                      <span className={currentRoleMapping ? 'text-text-primary font-medium' : 'text-text-muted'}>
                         {currentRoleMapping ? currentRoleMapping.explanation : 'Pending model fetch'}
                       </span>
                     </div>
 
-                    <div className="px-4 py-3 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm text-[#d1d5db]">
-                      <span className="text-[#878fa1]">Voice: </span>
-                      <span className={currentRoleMapping ? 'text-white font-medium' : 'text-[#878fa1]'}>
+                    <div className="px-4 py-3 rounded-xl bg-app-editor border border-app-border text-sm text-text-secondary">
+                      <span className="text-text-muted">Voice: </span>
+                      <span className={currentRoleMapping ? 'text-text-primary font-medium' : 'text-text-muted'}>
                         {currentRoleMapping ? currentRoleMapping.voicePartner : 'Pending model fetch'}
                       </span>
                     </div>
@@ -404,7 +404,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                     type="button"
                     onClick={handleTestConnection}
                     disabled={isTesting}
-                    className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-[#14171f] hover:bg-[#1a202d] border border-[#2b3548] text-sm font-medium text-[#d1d5db] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-app-editor hover:bg-[#1a202d] border border-app-border text-sm font-medium text-text-secondary transition-colors cursor-pointer"
                   >
                     <div
                       className={`w-3 h-3 rounded-full transition-colors ${
@@ -450,44 +450,44 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
         <div className="flex items-center justify-between mb-8">
           <button
             onClick={onBack}
-            className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+            className="px-6 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary text-sm font-medium transition-colors cursor-pointer"
           >
             Back
           </button>
 
-          <span className="text-xs sm:text-sm text-[#878fa1]">
+          <span className="text-xs sm:text-sm text-text-muted">
             Keys and model mappings can be updated anytime in Settings.
           </span>
         </div>
 
         {/* 4-Step Indicator */}
-        <div className="flex items-center gap-10 sm:gap-14 border-t border-[#222938] pt-6">
+        <div className="flex items-center gap-10 sm:gap-14 border-t border-app-border pt-6">
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">Welcome</span>
+            <span className="text-sm font-medium text-text-muted">Welcome</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">Git account</span>
+            <span className="text-sm font-medium text-text-muted">Git account</span>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#598cf2] text-white flex items-center justify-center text-xs font-bold shadow-sm">
               3
             </div>
-            <span className="text-sm font-semibold text-white">AI provider</span>
+            <span className="text-sm font-semibold text-text-primary">AI provider</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-text-muted flex items-center justify-center text-xs font-medium">
               4
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">Workspace</span>
+            <span className="text-sm font-medium text-text-muted">Workspace</span>
           </div>
         </div>
       </div>
