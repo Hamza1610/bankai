@@ -27,6 +27,7 @@ import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
   AppPreferencesRecord,
   GitAccountRecord,
+  HostVerificationResult,
   LlmProviderRecord,
   LocalDataStatsRecord,
   PartnerMode,
@@ -140,6 +141,7 @@ interface SettingsPageProps {
   onPreferencesUpdated: (prefs: AppPreferencesRecord) => void;
   onLocalHistoryCleared?: () => void;
   service?: SettingsService;
+  verifyHostFn?: (instanceUrl: string, userAgent: string) => Promise<HostVerificationResult>;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -155,6 +157,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onPreferencesUpdated,
   onLocalHistoryCleared,
   service = defaultSettingsService,
+  verifyHostFn,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [llmRecords, setLlmRecords] = useState<LlmProviderRecord[]>([]);
@@ -340,7 +343,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         provider: connectingGitProvider,
         instanceUrl: targetUrl,
         username: validation.profile.username,
-        displayName: validation.profile.displayName || accountName,
+        displayName: validation.profile.displayName || accountName || validation.profile.username,
         email: validation.profile.email || null,
         avatarUrl: validation.profile.avatarUrl || null,
         authMethod: 'pat',
@@ -442,17 +445,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <AccessTokenModal
         provider={connectingGitProvider}
+        mode="settings"
         onConnect={handleConnectGitToken}
         onCancel={() => {
           setConnectingGitProvider(null);
           setGitTokenError(null);
         }}
-        onSwitchToOAuth={() =>
-          setGitTokenError('Personal Access Tokens are used for direct repository authentication.')
-        }
         isValidating={gitValidating}
         serverError={gitTokenError}
         onClearError={() => setGitTokenError(null)}
+        verifyHostFn={verifyHostFn}
       />
     );
   }
@@ -521,14 +523,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   return (
-    <div className="flex h-screen w-screen bg-[#171c26] text-white overflow-hidden select-none">
+    <div className="flex h-screen w-screen bg-app-bg text-text-primary overflow-hidden select-none">
       {/* Left Navigation Sidebar */}
-      <aside className="w-64 bg-[#151923] border-r border-[#222938] flex flex-col justify-between p-4 shrink-0">
+      <aside className="w-64 bg-app-sidebar border-r border-app-border flex flex-col justify-between p-4 shrink-0">
         <div>
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-2 px-2 py-1.5 text-xs text-[#a0a8b9] hover:text-white transition-colors mb-6 cursor-pointer"
+            className="flex items-center gap-2 px-2 py-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors mb-6 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{backLabel}</span>
@@ -548,7 +550,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   className={`w-full px-3.5 py-2.5 rounded-lg text-left text-sm font-medium transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[#4b7beb] text-white shadow'
-                      : 'text-[#a0a8b9] hover:text-white hover:bg-[#1f2430]'
+                      : 'text-text-secondary hover:text-text-primary hover:bg-app-surface'
                   }`}
                 >
                   {item.label}
@@ -559,19 +561,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         {/* Bottom Branding: Bankai + Logo */}
-        <div className="px-2 pt-4 border-t border-[#222938]">
+        <div className="px-2 pt-4 border-t border-app-border">
           <div className="flex items-center gap-2 mb-0.5">
-            <span className="text-sm font-bold text-white tracking-tight">Bankai</span>
+            <span className="text-sm font-bold text-text-primary tracking-tight">Bankai</span>
             <BankaiLogo className="w-4 h-4 text-[#598cf2]" />
           </div>
-          <p className="text-xs text-[#878fa1]">Contribution Environment</p>
+          <p className="text-xs text-text-muted">Contribution Environment</p>
         </div>
       </aside>
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="h-12 px-8 sm:px-12 border-b border-[#222938] flex items-center justify-between shrink-0">
-          <h1 className="text-sm font-semibold text-white">Settings</h1>
+        <header className="h-12 px-8 sm:px-12 border-b border-app-border flex items-center justify-between shrink-0">
+          <h1 className="text-sm font-semibold text-text-primary">Settings</h1>
           {statusMessage && (
             <span className="text-xs text-emerald-400 flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -586,8 +588,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'llm' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">LLM Providers</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">LLM Providers</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     API keys stay encrypted on this machine. Assign models to explanation and voice roles.
                   </p>
                 </div>
@@ -605,26 +607,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4"
+                        className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4"
                       >
                         <div>
-                          <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                          <h3 className="text-base font-semibold text-text-primary">{item.title}</h3>
                           {rec ? (
                             <>
-                              <p className="text-xs text-[#a0a8b9] mt-1">
-                                Model: <span className="font-mono text-white">{rec.selectedModel}</span> · Roles:{' '}
+                              <p className="text-xs text-text-secondary mt-1">
+                                Model: <span className="font-mono text-text-primary">{rec.selectedModel}</span> · Roles:{' '}
                                 {rec.voiceSupported ? 'Explanation, Voice' : 'Explanation'}
                               </p>
                               <p className="text-xs text-emerald-400 mt-1">Connected</p>
                             </>
                           ) : (
                             <>
-                              <p className="text-xs text-[#878fa1] mt-1">
+                              <p className="text-xs text-text-muted mt-1">
                                 {item.id === 'ollama'
                                   ? 'localhost:11434 · Optional offline runner'
                                   : 'Model: Not configured · Roles: Not assigned'}
                               </p>
-                              <p className="text-xs text-[#878fa1] mt-1">Not connected</p>
+                              <p className="text-xs text-text-muted mt-1">Not connected</p>
                             </>
                           )}
                         </div>
@@ -632,7 +634,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         <button
                           type="button"
                           onClick={() => openLlmEditor(item.id)}
-                          className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                          className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer shrink-0"
                         >
                           {rec ? 'Edit' : 'Add'}
                         </button>
@@ -643,15 +645,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                 <div className="pt-4 space-y-3">
                   <div>
-                    <h4 className="text-sm font-bold text-white">Your keys, your control</h4>
-                    <p className="text-xs text-[#878fa1] mt-1">
+                    <h4 className="text-sm font-bold text-text-primary">Your keys, your control</h4>
+                    <p className="text-xs text-text-muted mt-1">
                       Cloud LLM calls are explicit and user-keyed. Local models can be used offline.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('appearance')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-app-surface hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                   >
                     <span>Appearance settings</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -664,8 +666,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'accounts' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Accounts</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">Accounts</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     Manage the accounts used to access repositories and publish your contributions.
                   </p>
                 </div>
@@ -682,19 +684,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4"
+                        className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4"
                       >
                         <div>
-                          <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                          <h3 className="text-base font-semibold text-text-primary">{item.title}</h3>
                           {rec ? (
                             <>
-                              <p className="text-xs text-[#a0a8b9] mt-1">
-                                Connected account (@{rec.username}) · Repository access enabled
+                              <p className="text-xs text-text-secondary mt-1">
+                                Connected account (@{rec.username}
+                                {rec.instanceUrl
+                                  ? ` · ${rec.instanceUrl.replace(/^https?:\/\//i, '')}`
+                                  : ''}
+                                ) · Repository access enabled
                               </p>
                               <p className="text-xs text-emerald-400 mt-1">Connected</p>
                             </>
                           ) : (
-                            <p className="text-xs text-[#878fa1] mt-1">
+                            <p className="text-xs text-text-muted mt-1">
                               Connect an account to open and contribute to {item.title} repositories.
                             </p>
                           )}
@@ -704,7 +710,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           <button
                             type="button"
                             onClick={() => setManagingGitRecord(rec)}
-                            className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                            className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer shrink-0"
                           >
                             Manage
                           </button>
@@ -712,7 +718,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           <button
                             type="button"
                             onClick={() => setConnectingGitProvider(item.id)}
-                            className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer shrink-0"
+                            className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer shrink-0"
                           >
                             Connect
                           </button>
@@ -724,15 +730,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                 <div className="pt-4 space-y-3">
                   <div>
-                    <h4 className="text-sm font-bold text-white">Repository permissions</h4>
-                    <p className="text-xs text-[#878fa1] mt-1">
+                    <h4 className="text-sm font-bold text-text-primary">Repository permissions</h4>
+                    <p className="text-xs text-text-muted mt-1">
                       Bankai requests repository access only when you connect an account. Review permissions before authorizing a provider.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowPermissionsModal(true)}
-                    className="px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                    className="px-4 py-2.5 rounded-lg bg-app-surface hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                   >
                     Review access
                   </button>
@@ -744,49 +750,49 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'voice' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Voice Partner</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">Voice Partner</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     Choose how your partner speaks, listens, and guides you through the repository.
                   </p>
                 </div>
 
                 <div className="space-y-4">
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Partner styles</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
-                        Teach, Critical, and Peer · Active: <span className="text-white capitalize">{preferences.partnerDefaultMode}</span>
+                      <h3 className="text-base font-semibold text-text-primary">Partner styles</h3>
+                      <p className="text-xs text-text-muted mt-1">
+                        Teach, Critical, and Peer · Active: <span className="text-text-primary capitalize">{preferences.partnerDefaultMode}</span>
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowStyleModal(true)}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Choose
                     </button>
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Audio devices</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
+                      <h3 className="text-base font-semibold text-text-primary">Audio devices</h3>
+                      <p className="text-xs text-text-muted mt-1">
                         Input: {preferences.audioInputDevice} · Output: {preferences.audioOutputDevice}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void openAudioConfigure()}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Configure
                     </button>
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Activation shortcut</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
+                      <h3 className="text-base font-semibold text-text-primary">Activation shortcut</h3>
+                      <p className="text-xs text-text-muted mt-1">
                         Push to talk: {preferences.pushToTalkShortcut} ·{' '}
                         {preferences.micOffByDefault ? 'Microphone off by default' : 'Microphone armed'}
                       </p>
@@ -794,7 +800,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowShortcutModal(true)}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Edit
                     </button>
@@ -809,7 +815,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   >
                     Try Voice Partner
                   </button>
-                  <p className="text-xs text-[#878fa1]">
+                  <p className="text-xs text-text-muted">
                     Voice starts only when you turn on the microphone.
                   </p>
                 </div>
@@ -820,15 +826,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'appearance' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Appearance</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">Appearance</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     Personalize the editor without changing your repository or contribution profile.
                   </p>
                 </div>
 
                 <div className="space-y-5">
                   <div>
-                    <h3 className="text-sm font-bold text-white mb-2.5">Color theme</h3>
+                    <h3 className="text-sm font-bold text-text-primary mb-2.5">Color theme</h3>
                     <div className="flex items-center gap-3">
                       {(['dark', 'light'] as const).map((themeOpt) => (
                         <button
@@ -838,7 +844,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           className={`px-5 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors cursor-pointer ${
                             preferences.theme === themeOpt
                               ? 'bg-[#4b7beb] border-[#4b7beb] text-white'
-                              : 'bg-[#1f2430] border-[#2b3245] text-[#d1d5db] hover:border-[#4e5d78]'
+                              : 'bg-app-surface border-app-border text-text-secondary hover:border-[#4e5d78]'
                           }`}
                         >
                           {themeOpt}
@@ -847,25 +853,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] space-y-3">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border space-y-3">
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <h3 className="text-base font-semibold text-white">Editor font size</h3>
-                        <p className="text-xs text-[#878fa1] mt-1">
+                        <h3 className="text-base font-semibold text-text-primary">Editor font size</h3>
+                        <p className="text-xs text-text-muted mt-1">
                           {preferences.editorFontSize} px · Applies to code and terminal text
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setEditingFontSize((p) => !p)}
-                        className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                        className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                       >
                         Change
                       </button>
                     </div>
 
                     {editingFontSize && (
-                      <div className="flex items-center gap-2 pt-2 border-t border-[#2b3245]">
+                      <div className="flex items-center gap-2 pt-2 border-t border-app-border">
                         {[12, 13, 14, 16, 18].map((sz) => (
                           <button
                             key={sz}
@@ -877,7 +883,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             className={`px-3 py-1 rounded text-xs font-mono cursor-pointer ${
                               preferences.editorFontSize === sz
                                 ? 'bg-[#4b7beb] text-white'
-                                : 'bg-[#14171f] text-[#a0a8b9] hover:text-white'
+                                : 'bg-app-editor text-text-secondary hover:text-text-primary'
                             }`}
                           >
                             {sz} px
@@ -887,10 +893,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     )}
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Interface density</h3>
-                      <p className="text-xs text-[#878fa1] mt-1 capitalize">
+                      <h3 className="text-base font-semibold text-text-primary">Interface density</h3>
+                      <p className="text-xs text-text-muted mt-1 capitalize">
                         {preferences.interfaceDensity} ·{' '}
                         {preferences.interfaceDensity === 'comfortable'
                           ? 'Balanced spacing for everyday use'
@@ -907,20 +913,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                               : 'comfortable',
                         })
                       }
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Change
                     </button>
                   </div>
 
                   <div>
-                    <p className="text-xs text-[#878fa1] mb-2">Preview</p>
+                    <p className="text-xs text-text-muted mb-2">Preview</p>
                     <pre
                       style={{ fontSize: `${preferences.editorFontSize}px` }}
                       className={`p-4 rounded-xl border font-mono leading-relaxed overflow-x-auto ${
                         preferences.theme === 'light'
                           ? 'bg-white text-slate-900 border-slate-300'
-                          : 'bg-[#14171f] text-[#e5e7eb] border-[#2b3245]'
+                          : 'bg-app-editor text-text-primary border-app-border'
                       }`}
                     >
                       {`143  CAmount CalculatePackageFee(const Package& package) {\n144    if (package.empty()) return 0;\n145  }`}
@@ -934,8 +940,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'keybindings' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Keybindings</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">Keybindings</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     Use familiar shortcuts to move through your workspace. Click any row to rebind.
                   </p>
                 </div>
@@ -945,10 +951,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   value={keybindingSearch}
                   onChange={(e) => setKeybindingSearch(e.target.value)}
                   placeholder="Search keybindings..."
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#1f2430] border border-[#2b3548] text-sm text-white placeholder-[#878fa1] focus:outline-none focus:border-[#598cf2]"
+                  className="w-full px-4 py-2.5 rounded-xl bg-app-surface border border-app-border text-sm text-text-primary placeholder-text-muted focus:outline-none focus:border-[#598cf2]"
                 />
 
-                <div className="rounded-xl bg-[#1f2430] border border-[#2b3245] divide-y divide-[#222938]">
+                <div className="rounded-xl bg-app-surface border border-app-border divide-y divide-app-border">
                   {effectiveKeybindings
                     .filter(
                       (kb) =>
@@ -961,10 +967,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         key={kb.id}
                         type="button"
                         onClick={() => setRebindingId(kb.id)}
-                        className="w-full px-5 py-3 flex items-center justify-between text-xs sm:text-sm hover:bg-[#252b3a] transition-colors cursor-pointer"
+                        className="w-full px-5 py-3 flex items-center justify-between text-xs sm:text-sm hover:bg-app-elevated transition-colors cursor-pointer"
                       >
-                        <span className="text-white">{kb.label}</span>
-                        <span className="font-mono text-[#a0a8b9]">
+                        <span className="text-text-primary">{kb.label}</span>
+                        <span className="font-mono text-text-secondary">
                           {rebindingId === kb.id ? 'Press new key combo (Esc to cancel)...' : kb.shortcut}
                         </span>
                       </button>
@@ -974,7 +980,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => void updatePrefs({ keybindingsJson: '{}' })}
-                  className="px-4 py-2 rounded-lg bg-[#1f2430] hover:bg-[#252b3a] border border-[#2b3245] text-xs font-medium text-white cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-app-surface hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                 >
                   Reset to defaults
                 </button>
@@ -985,17 +991,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {activeTab === 'privacy' && (
               <>
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Privacy and data</h2>
-                  <p className="text-sm text-[#878fa1] mt-1">
+                  <h2 className="text-2xl font-bold text-text-primary">Privacy and data</h2>
+                  <p className="text-sm text-text-muted mt-1">
                     Control what leaves this device. Your source code and conversations are never sent silently.
                   </p>
                 </div>
 
                 <div className="space-y-4">
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Telemetry</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
+                      <h3 className="text-base font-semibold text-text-primary">Telemetry</h3>
+                      <p className="text-xs text-text-muted mt-1">
                         No silent telemetry of source code or conversations.
                       </p>
                       <p className="text-xs text-emerald-400 mt-1">Off</p>
@@ -1003,32 +1009,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setPrivacyModal('telemetry')}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Review
                     </button>
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Cloud model requests</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
+                      <h3 className="text-base font-semibold text-text-primary">Cloud model requests</h3>
+                      <p className="text-xs text-text-muted mt-1">
                         Always explicit, using the API key you provide.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setPrivacyModal('cloud')}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Review
                     </button>
                   </div>
 
-                  <div className="p-5 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-between gap-4">
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-white">Local data</h3>
-                      <p className="text-xs text-[#878fa1] mt-1">
+                      <h3 className="text-base font-semibold text-text-primary">Local data</h3>
+                      <p className="text-xs text-text-muted mt-1">
                         Repository indexes and session history are stored on this device.
                       </p>
                     </div>
@@ -1038,7 +1044,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         void loadAll();
                         setPrivacyModal('local');
                       }}
-                      className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium text-white cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
                     >
                       Manage
                     </button>
@@ -1047,15 +1053,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                 <div className="pt-4 space-y-3">
                   <div>
-                    <h4 className="text-sm font-bold text-white">You stay in control</h4>
-                    <p className="text-xs text-[#878fa1] mt-1">
+                    <h4 className="text-sm font-bold text-text-primary">You stay in control</h4>
+                    <p className="text-xs text-text-muted mt-1">
                       Clearing local data never deletes your repositories or source files.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setConfirmClearOpen(true)}
-                    className="px-4 py-2.5 rounded-lg bg-[#1f2430] hover:bg-rose-950/50 border border-[#2b3245] hover:border-rose-700/70 text-xs font-medium text-white cursor-pointer"
+                    className="px-4 py-2.5 rounded-lg bg-app-surface hover:bg-rose-950/50 border border-app-border hover:border-rose-700/70 text-xs font-medium text-text-primary hover:text-rose-300 cursor-pointer"
                   >
                     Clear local history...
                   </button>
@@ -1063,7 +1069,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </>
             )}
 
-            <p className="pt-6 text-xs text-[#878fa1]">
+            <p className="pt-6 text-xs text-text-muted">
               Changes apply to this device unless stated otherwise.
             </p>
           </div>
@@ -1079,13 +1085,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Configure LLM Provider"
         >
-          <div className="w-full max-w-lg bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-lg bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold capitalize">Configure {editingLlm}</h3>
               <button
                 type="button"
                 onClick={() => setEditingLlm(null)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1094,7 +1100,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div>
               <label
                 htmlFor="llm-endpoint-input"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5"
+                className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5"
               >
                 Endpoint URL
               </label>
@@ -1103,7 +1109,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="text"
                 value={llmEndpointInput}
                 onChange={(e) => setLlmEndpointInput(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-sm font-mono text-text-primary"
               />
             </div>
 
@@ -1111,7 +1117,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div>
                 <label
                   htmlFor="llm-api-key-input"
-                  className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5"
+                  className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5"
                 >
                   API Key
                 </label>
@@ -1122,13 +1128,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     value={llmApiKeyInput}
                     onChange={(e) => setLlmApiKeyInput(e.target.value)}
                     placeholder="Paste live API key"
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-app-editor border border-app-border text-sm font-mono text-text-primary"
                   />
                   <button
                     type="button"
                     aria-label="Toggle API key visibility"
                     onClick={() => setLlmShowSecret((p) => !p)}
-                    className="absolute right-3 text-[#878fa1] hover:text-white cursor-pointer"
+                    className="absolute right-3 text-text-muted hover:text-text-primary cursor-pointer"
                   >
                     {llmShowSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -1141,7 +1147,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="button"
                 onClick={() => void handleTestAndLoadLlmModels()}
                 disabled={llmTesting}
-                className="px-4 py-2 rounded-lg bg-[#252b3a] hover:bg-[#2b3548] border border-[#333d50] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium flex items-center gap-2 cursor-pointer"
               >
                 {llmTesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>Verify &amp; Fetch Models</span>
@@ -1150,14 +1156,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             {llmModels.length > 0 && (
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#878fa1] mb-1.5">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5">
                   Model
                 </label>
                 <select
                   aria-label="Select verified LLM model"
                   value={llmSelectedModel}
                   onChange={(e) => setLlmSelectedModel(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#14171f] border border-[#2b3548] text-sm font-mono text-white"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-sm font-mono text-text-primary"
                 >
                   {llmModels.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -1197,14 +1203,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingLlm(null)}
-                  className="px-4 py-2 rounded-lg bg-[#14171f] text-xs cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-app-editor text-xs cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleSaveLlmConfig()}
-                  className="px-5 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-xs font-semibold cursor-pointer"
+                  className="px-5 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold cursor-pointer"
                 >
                   Save
                 </button>
@@ -1222,27 +1228,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Manage Git Account"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold capitalize">Manage {managingGitRecord.provider}</h3>
               <button
                 type="button"
                 onClick={() => setManagingGitRecord(null)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-1 text-[#d1d5db]">
+            <div className="space-y-1 text-text-secondary">
               <p>Username: @{managingGitRecord.username}</p>
-              <p className="font-mono text-xs text-[#878fa1]">
+              <p className="font-mono text-xs text-text-muted">
                 Instance: {managingGitRecord.instanceUrl}
               </p>
-              <p className="text-xs text-[#878fa1]">
+              <p className="text-xs text-text-muted">
                 Auth method: {managingGitRecord.authMethod.toUpperCase()}
               </p>
             </div>
-            <div className="flex items-center justify-between pt-3 border-t border-[#2b3245]">
+            <div className="flex items-center justify-between pt-3 border-t border-app-border">
               <button
                 type="button"
                 onClick={() => void handleDisconnectGitAccount(managingGitRecord)}
@@ -1253,7 +1259,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setManagingGitRecord(null)}
-                className="px-4 py-2 rounded-lg bg-[#252b3a] text-xs cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-app-elevated text-xs cursor-pointer"
               >
                 Done
               </button>
@@ -1270,7 +1276,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Repository permissions"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#598cf2]" />
@@ -1279,12 +1285,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPermissionsModal(false)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-[#a0a8b9]">
+            <p className="text-text-secondary">
               Tokens are stored strictly in Bankai&apos;s AES-256-GCM encrypted vault. Bankai uses
               tokens solely to inspect user identity, clone private repos, and read repository context—never publishing AI text automatically.
             </p>
@@ -1300,13 +1306,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Partner style"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">Choose Partner Style</h3>
               <button
                 type="button"
                 onClick={() => setShowStyleModal(false)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1322,7 +1328,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 className={`w-full p-3 rounded-xl border text-left capitalize cursor-pointer ${
                   preferences.partnerDefaultMode === style
                     ? 'bg-[#2a406c] border-[#4b7beb] text-white'
-                    : 'bg-[#14171f] border-[#2b3245] text-[#d1d5db]'
+                    : 'bg-app-editor border-app-border text-text-secondary'
                 }`}
               >
                 <p className="font-semibold text-sm">{style} mode</p>
@@ -1340,13 +1346,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Audio devices"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">Configure Audio Devices</h3>
               <button
                 type="button"
                 onClick={() => setShowAudioDevicesModal(false)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1358,7 +1364,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   void updatePrefs({ audioInputDevice: 'System microphone' });
                   setShowAudioDevicesModal(false);
                 }}
-                className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left cursor-pointer"
+                className="w-full p-2.5 rounded-lg bg-app-editor border border-app-border text-left cursor-pointer"
               >
                 System microphone (default)
               </button>
@@ -1372,7 +1378,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       void updatePrefs({ audioInputDevice: label });
                       setShowAudioDevicesModal(false);
                     }}
-                    className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left cursor-pointer"
+                    className="w-full p-2.5 rounded-lg bg-app-editor border border-app-border text-left cursor-pointer"
                   >
                     {label}
                   </button>
@@ -1391,13 +1397,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Activation shortcut"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-4 text-xs sm:text-sm">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">Voice Activation Shortcut</h3>
               <button
                 type="button"
                 onClick={() => setShowShortcutModal(false)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1411,13 +1417,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     void updatePrefs({ pushToTalkShortcut: sc });
                     setShowShortcutModal(false);
                   }}
-                  className="w-full p-2.5 rounded-lg bg-[#14171f] border border-[#2b3245] text-left font-mono cursor-pointer"
+                  className="w-full p-2.5 rounded-lg bg-app-editor border border-app-border text-left font-mono cursor-pointer"
                 >
                   {sc}
                 </button>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-xs text-[#d1d5db] cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
               <input
                 type="checkbox"
                 checked={preferences.micOffByDefault}
@@ -1437,7 +1443,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Privacy details"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-[#2b3548] rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
+          <div className="w-full max-w-md bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl space-y-3 text-xs sm:text-sm">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
                 {privacyModal === 'telemetry'
@@ -1449,27 +1455,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setPrivacyModal(null)}
-                className="p-1 text-[#878fa1] hover:text-white cursor-pointer"
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             {privacyModal === 'telemetry' && (
-              <p className="text-[#a0a8b9]">
+              <p className="text-text-secondary">
                 Bankai transmits zero analytics, crash reports, or source telemetry. All telemetry collectors are permanently disabled.
               </p>
             )}
             {privacyModal === 'cloud' && (
-              <p className="text-[#a0a8b9]">
+              <p className="text-text-secondary">
                 Model prompts are sent solely when you click Test connection or Send in AI Partner, targeting:{' '}
-                <span className="font-mono text-white">
+                <span className="font-mono text-text-primary">
                   {activeLlmConfig?.endpointUrl || 'No cloud endpoint active'}
                 </span>
                 .
               </p>
             )}
             {privacyModal === 'local' && localStats && (
-              <div className="space-y-1.5 font-mono text-xs text-[#d1d5db] bg-[#14171f] p-3 rounded-xl border border-[#2b3245]">
+              <div className="space-y-1.5 font-mono text-xs text-text-secondary bg-app-editor p-3 rounded-xl border border-app-border">
                 <p>Projects saved: {localStats.projectCount}</p>
                 <p>Activity records: {localStats.activityCount}</p>
                 <p>Indexed files: {localStats.indexedFileCount}</p>
@@ -1490,9 +1496,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           aria-modal="true"
           aria-label="Clear local history confirmation"
         >
-          <div className="w-full max-w-md bg-[#1f2430] border border-rose-800/70 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-white">Clear local history?</h3>
-            <p className="text-xs sm:text-sm text-[#a0a8b9]">
+          <div className="w-full max-w-md bg-app-surface border border-rose-800/70 rounded-2xl p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-text-primary">Clear local history?</h3>
+            <p className="text-xs sm:text-sm text-text-secondary">
               This removes cached code indexes, activity timeline entries, open tabs, and AI Partner
               chat history from SQLite. Your cloned repositories and source files on disk are never
               deleted.
@@ -1502,7 +1508,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="button"
                 disabled={isClearingHistory}
                 onClick={() => setConfirmClearOpen(false)}
-                className="px-4 py-2 rounded-lg bg-[#14171f] text-xs cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-app-editor text-xs cursor-pointer"
               >
                 Cancel
               </button>
