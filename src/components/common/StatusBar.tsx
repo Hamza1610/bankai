@@ -9,8 +9,6 @@ interface StatusBarProps {
   indexStatus?: string;
   encoding?: string;
   lineEnding?: string;
-  onOpenProject?: () => void;
-  onOpenSettings?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -21,8 +19,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   indexStatus = 'Index ready',
   encoding = 'UTF-8',
   lineEnding = 'LF',
-  onOpenProject,
-  onOpenSettings,
 }) => {
   return (
     <div className="h-6.5 bg-app-surface border-t border-app-border flex items-center justify-between px-3 text-[12px] select-none text-text-muted">
@@ -63,30 +59,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
         <span>{encoding}</span>
         <span>{lineEnding}</span>
-
-        {onOpenProject && (
-          <>
-            <span className="text-app-border">|</span>
-            <button
-              onClick={onOpenProject}
-              className="hover:text-text-primary transition-colors"
-            >
-              Open project
-            </button>
-          </>
-        )}
-
-        {onOpenSettings && (
-          <>
-            <span className="text-app-border">|</span>
-            <button
-              onClick={onOpenSettings}
-              className="hover:text-text-primary transition-colors"
-            >
-              Settings
-            </button>
-          </>
-        )}
       </div>
     </div>
   );
