@@ -1,4 +1,12 @@
-import { ILlmProviderClient, LlmModelInfo, LlmProviderType, LlmTestResult, RoleMapping } from './types';
+import {
+  ILlmProviderClient,
+  LlmChatRequest,
+  LlmChatResult,
+  LlmModelInfo,
+  LlmProviderType,
+  LlmTestResult,
+  RoleMapping,
+} from './types';
 import {
   createAiApiClient,
   ensureJsonObject,
@@ -103,6 +111,58 @@ export class OpenAiClient implements ILlmProviderClient {
     });
 
     return parsedModels;
+  }
+
+  async sendChat(request: LlmChatRequest): Promise<LlmChatResult> {
+    if (!request.apiKey || request.apiKey.trim().length === 0) {
+      return {
+        success: false,
+        error: {
+          code: 'INVALID_API_KEY',
+          message: 'OpenAI API key is required.',
+        },
+      };
+    }
+
+    const start = performance.now();
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      const client = createAiApiClient(
+        endpoint,
+        {
+          Authorization: `Bearer ${request.apiKey.trim()}`,
+        },
+        60000
+      );
+
+      const body: Record<string, any> = {
+        model: request.model,
+        messages: request.messages,
+        max_tokens: request.maxTokens ?? 2048,
+      };
+      if (typeof request.temperature === 'number') {
+        body.temperature = request.temperature;
+      }
+
+      const response = await client.post('/chat/completions', body);
+      const payload = ensureJsonObject(response.data, 'OpenAI');
+      const content = payload.choices?.[0]?.message?.content;
+
+      if (typeof content !== 'string' || content.trim().length === 0) {
+        throw new InvalidApiResponseError(
+          'OpenAI /chat/completions response did not contain valid message content.'
+        );
+      }
+
+      return {
+        success: true,
+        content,
+        model: typeof payload.model === 'string' ? payload.model : request.model,
+        latencyMs: Math.round(performance.now() - start),
+      };
+    } catch (err) {
+      return handleAiAxiosError(err, 'OpenAI chat request failed');
+    }
   }
 
   getDefaultRoleMapping(selectedModelId: string, availableModels?: LlmModelInfo[]): RoleMapping {
