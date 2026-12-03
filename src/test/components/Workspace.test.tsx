@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { Workspace, WorkspaceService } from '@/components/workspace/Workspace';
+import { DEFAULT_APP_PREFERENCES } from '@/components/settings/SettingsPage';
 import type {
   ContributionProfileRecord,
   FileTreeNode,
@@ -261,5 +262,145 @@ describe('Workspace IDE Shell (Phase 3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'OUTPUT' }));
     expect(screen.getByText(/Indexed 2 files/i)).toBeInTheDocument();
+  });
+
+  it('removes duplicate Open project/Settings buttons, resizes panes by dragging, and updates font size immediately', async () => {
+    localStorage.clear();
+    const service = createWorkspaceService();
+    const { rerender } = render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        preferences={{ ...DEFAULT_APP_PREFERENCES, editorFontSize: 13 }}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('validation.cpp')).toBeInTheDocument();
+    });
+
+    // Only ActivityBar gear button has name "Settings"; no duplicate "Open project" buttons
+    expect(screen.queryByRole('button', { name: /Open project/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Settings$/i })).toHaveLength(1);
+
+    // Drag Primary Sidebar separator +40px
+    const sidebar = screen.getByLabelText('Primary Sidebar');
+    const sidebarSep = screen.getByRole('separator', { name: 'Resize Primary Sidebar' });
+    fireEvent.mouseDown(sidebarSep, { clientX: 256 });
+    fireEvent.mouseMove(window, { clientX: 296 });
+    fireEvent.mouseUp(window);
+    expect(sidebar).toHaveStyle({ width: '296px' });
+
+    // Drag AI Partner Panel separator left -60px (widens drawer +60px)
+    const aiPanel = screen.getByLabelText('AI Partner Panel');
+    const aiSep = screen.getByRole('separator', { name: 'Resize AI Partner Panel' });
+    fireEvent.mouseDown(aiSep, { clientX: 900 });
+    fireEvent.mouseMove(window, { clientX: 840 });
+    fireEvent.mouseUp(window);
+    expect(aiPanel).toHaveStyle({ width: '420px' });
+
+    // Drag Terminal separator up -50px (tallens bottom panel +50px)
+    const termSep = screen.getByRole('separator', { name: 'Resize Terminal Panel' });
+    const termContainer = termSep.nextElementSibling as HTMLElement;
+    fireEvent.mouseDown(termSep, { clientY: 600 });
+    fireEvent.mouseMove(window, { clientY: 550 });
+    fireEvent.mouseUp(window);
+    expect(termContainer).toHaveStyle({ height: '258px' });
+
+    // Open a file and verify live editorFontSize update applies to code lines & gutter immediately
+    fireEvent.click(screen.getByText('validation.cpp'));
+    await waitFor(() => {
+      expect(screen.getByText('CAmount CalculatePackageFee(const Package& pkg) {')).toBeInTheDocument();
+    });
+
+    rerender(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        preferences={{ ...DEFAULT_APP_PREFERENCES, editorFontSize: 18 }}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    const codeLine = screen.getByText('CAmount CalculatePackageFee(const Package& pkg) {');
+    const viewport = codeLine.closest('div[style]') as HTMLElement;
+    expect(viewport).toHaveStyle({ fontSize: '18px' });
+    const lineNumSpan = codeLine.previousElementSibling as HTMLElement;
+    expect(lineNumSpan).toHaveStyle({ fontSize: '17px' });
+  });
+
+  it('supports full-range expansion, shrink-to-collapse, terminal maximize, and Terminal in Editor Tab', async () => {
+    localStorage.clear();
+    const service = createWorkspaceService();
+    render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('validation.cpp')).toBeInTheDocument();
+    });
+
+    // Expand Primary Sidebar well beyond 520px, then shrink inward to collapse leaving ActivityBar icons
+    const sidebar = screen.getByLabelText('Primary Sidebar');
+    const sidebarSep = screen.getByRole('separator', { name: 'Resize Primary Sidebar' });
+    fireEvent.mouseDown(sidebarSep, { clientX: 256 });
+    fireEvent.mouseMove(window, { clientX: 706 });
+    fireEvent.mouseUp(window);
+    expect(sidebar).toHaveStyle({ width: '706px' });
+
+    fireEvent.mouseDown(sidebarSep, { clientX: 706 });
+    fireEvent.mouseMove(window, { clientX: 40 });
+    fireEvent.mouseUp(window);
+    expect(screen.queryByLabelText('Primary Sidebar')).not.toBeInTheDocument();
+
+    // Clicking Explorer icon in ActivityBar re-opens Primary Sidebar cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
+    expect(screen.getByLabelText('Primary Sidebar')).toBeInTheDocument();
+
+    // Expand AI Partner Panel beyond 640px, then shrink inward to collapse
+    const aiPanel = screen.getByLabelText('AI Partner Panel');
+    const aiSep = screen.getByRole('separator', { name: 'Resize AI Partner Panel' });
+    fireEvent.mouseDown(aiSep, { clientX: 900 });
+    fireEvent.mouseMove(window, { clientX: 550 });
+    fireEvent.mouseUp(window);
+    expect(aiPanel).toHaveStyle({ width: '710px' });
+
+    fireEvent.mouseDown(aiSep, { clientX: 550 });
+    fireEvent.mouseMove(window, { clientX: 1200 });
+    fireEvent.mouseUp(window);
+    expect(screen.queryByLabelText('AI Partner Panel')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open AI Partner Panel' })).toBeInTheDocument();
+
+    // Expand Terminal panel beyond 520px and toggle Maximize / Restore
+    const termSep = screen.getByRole('separator', { name: 'Resize Terminal Panel' });
+    const termContainer = termSep.nextElementSibling as HTMLElement;
+    fireEvent.mouseDown(termSep, { clientY: 600 });
+    fireEvent.mouseMove(window, { clientY: 240 });
+    fireEvent.mouseUp(window);
+    expect(termContainer).toHaveStyle({ height: '568px' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize panel height' }));
+    expect(screen.getByRole('button', { name: 'Restore panel size' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore panel size' }));
+
+    // Open full interactive Terminal inside Editor Tab from TopMenuBar -> Terminal
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Open Terminal in Editor Tab/i }));
+    expect(screen.getByRole('tab', { name: /^Terminal$/i })).toBeInTheDocument();
+    expect(screen.getByLabelText('Editor Terminal Viewport')).toBeInTheDocument();
   });
 });
