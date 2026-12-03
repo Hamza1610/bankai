@@ -94,7 +94,7 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
           authMethod: 'pat',
           instanceUrl: targetUrl,
           username: result.profile.username,
-          displayName: result.profile.displayName || accountName,
+          displayName: result.profile.displayName || accountName || result.profile.username,
           email: result.profile.email,
           avatarUrl: result.profile.avatarUrl,
           token: token.trim(),
@@ -127,7 +127,7 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
         <div
           className={`${
             size === 'lg' ? 'w-12 h-12' : 'w-9 h-9'
-          } rounded-full bg-white/10 flex items-center justify-center text-white`}
+          } rounded-full bg-white/10 flex items-center justify-center text-text-primary`}
         >
           <GitHubIcon className={size === 'lg' ? 'w-7 h-7' : 'w-5 h-5'} />
         </div>
@@ -221,30 +221,30 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
 
   // Default Screen: 2-Column Provider Selector
   return (
-    <div className="min-h-screen w-full bg-[#171c26] text-white flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">Bankai</span>
-          <div className="w-8 h-8 rounded-lg bg-[#1f2430] border border-[#2b3245] flex items-center justify-center">
+          <span className="text-2xl font-bold tracking-tight text-text-primary">Bankai</span>
+          <div className="w-8 h-8 rounded-lg bg-app-surface border border-app-border flex items-center justify-center">
             <BankaiLogo className="w-5 h-5 text-[#598cf2]" />
           </div>
-          <span className="text-xs font-semibold tracking-wider uppercase text-[#878fa1] ml-1">
+          <span className="text-xs font-semibold tracking-wider uppercase text-text-muted ml-1">
             SETUP / GIT ACCOUNT
           </span>
         </div>
 
-        <span className="text-sm font-medium text-[#878fa1]">Step 2 of 4</span>
+        <span className="text-sm font-medium text-text-muted">Step 2 of 4</span>
       </div>
 
       {/* Main Content Area */}
       <div className="w-full my-auto py-4">
         {/* Title Block */}
         <div className="mb-10">
-          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-white tracking-tight mb-2">
+          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-text-primary tracking-tight mb-2">
             Connect a Git account
           </h1>
-          <p className="text-base sm:text-lg text-[#a0a8b9]">
+          <p className="text-base sm:text-lg text-text-secondary">
             Bring your repositories, issues, and pull requests into your workspace.
           </p>
         </div>
@@ -253,7 +253,7 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-14 items-start">
           {/* Left Column: CHOOSE A PROVIDER */}
           <div className="md:col-span-5 lg:col-span-4 space-y-3">
-            <p className="text-xs font-bold tracking-wider text-[#878fa1] uppercase mb-3">
+            <p className="text-xs font-bold tracking-wider text-text-muted uppercase mb-3">
               CHOOSE A PROVIDER
             </p>
 
@@ -266,17 +266,17 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
                     onClick={() => handleProviderSelect(p.id)}
                     className={`p-4 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
                       isSelected
-                        ? 'bg-[#1c2333] border-[#4066b3] shadow-md'
-                        : 'bg-[#161b26] border-[#262e3d] hover:bg-[#1a2130] hover:border-[#333d50]'
+                        ? 'bg-[#2a406c] text-white border-[#4b7beb] shadow-md'
+                        : 'bg-app-editor border-app-border hover:bg-app-elevated text-text-primary'
                     }`}
                   >
                     <div className="flex items-center gap-3.5">
                       {renderProviderIcon(p.id, 'sm')}
                       <div>
-                        <p className="text-base font-semibold text-white leading-tight">
+                        <p className="text-base font-semibold leading-tight">
                           {p.name}
                         </p>
-                        <p className="text-xs text-[#878fa1] mt-0.5">{p.domain}</p>
+                        <p className="text-xs text-text-muted mt-0.5">{p.domain}</p>
                       </div>
                     </div>
 
@@ -290,25 +290,25 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
           </div>
 
           {/* Right Column: Active Provider Details & Actions */}
-          <div className="md:col-span-7 lg:col-span-8 pl-0 md:pl-10 md:border-l md:border-[#222938]">
+          <div className="md:col-span-7 lg:col-span-8 pl-0 md:pl-10 md:border-l md:border-app-border">
             <div>
               {/* Provider Header */}
               <div className="flex items-center gap-4 mb-5">
-                <div className="w-14 h-14 rounded-xl bg-[#1f2430] border border-[#2b3245] flex items-center justify-center shrink-0">
+                <div className="w-14 h-14 rounded-xl bg-app-surface border border-app-border flex items-center justify-center shrink-0">
                   {renderProviderIcon(selectedProvider, 'lg')}
                 </div>
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-white">
+                  <h2 className="text-2xl sm:text-3xl font-bold text-text-primary">
                     {getProviderName()}
                   </h2>
-                  <p className="text-sm text-[#878fa1] mt-0.5">
+                  <p className="text-sm text-text-muted mt-0.5">
                     Connect securely with your existing account.
                   </p>
                 </div>
               </div>
 
               {/* Explanatory Paragraph */}
-              <div className="text-base text-[#a0a8b9] leading-relaxed mb-8 max-w-xl">
+              <div className="text-base text-text-secondary leading-relaxed mb-8 max-w-xl">
                 <p>Explore repositories, follow issues, and review pull requests.</p>
                 <p>You stay in control of every public contribution.</p>
               </div>
@@ -324,14 +324,14 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
                   <span>Use a personal access token instead</span>
                 </button>
 
-                <p className="text-xs text-[#878fa1]">
+                <p className="text-xs text-text-muted">
                   Validates directly against {getProviderName()} API. No password is stored in Bankai.
                 </p>
 
                 <div className="pt-2">
                   <button
                     onClick={() => setAuthScreen('review')}
-                    className="w-full py-3.5 px-6 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white font-medium text-sm flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-full py-3.5 px-6 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary font-medium text-sm flex items-center justify-center transition-colors cursor-pointer"
                   >
                     Continue with {getProviderName()} (OAuth)
                   </button>
@@ -342,8 +342,8 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
         </div>
 
         {/* Bottom Encrypted Notice Banner */}
-        <div className="w-full p-4 rounded-xl bg-[#1c2230]/70 border border-[#262e3d] flex items-center gap-3.5 text-xs sm:text-sm text-[#878fa1] mt-10">
-          <Shield className="w-4 h-4 text-[#878fa1] shrink-0" />
+        <div className="w-full p-4 rounded-xl bg-app-elevated/70 border border-[#262e3d] flex items-center gap-3.5 text-xs sm:text-sm text-text-muted mt-10">
+          <Shield className="w-4 h-4 text-text-muted shrink-0" />
           <span>Credentials stay encrypted on this device. You can disconnect at any time in Settings.</span>
         </div>
       </div>
@@ -353,47 +353,47 @@ export const Step2GitAccount: React.FC<Step2Props> = ({
         <div className="flex items-center justify-between mb-8">
           <button
             onClick={onBack}
-            className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+            className="px-6 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary text-sm font-medium transition-colors cursor-pointer"
           >
             Back
           </button>
 
           <button
             onClick={onNext}
-            className="px-6 py-2.5 rounded-xl bg-[#1c2230] hover:bg-[#232b3d] border border-[#2b3548] text-white text-sm font-medium transition-colors cursor-pointer"
+            className="px-6 py-2.5 rounded-xl bg-app-elevated hover:bg-app-elevated border border-app-border text-text-primary text-sm font-medium transition-colors cursor-pointer"
           >
             Skip for now
           </button>
         </div>
 
         {/* 4-Step Indicator */}
-        <div className="flex items-center gap-10 sm:gap-14 border-t border-[#222938] pt-6">
+        <div className="flex items-center gap-10 sm:gap-14 border-t border-app-border pt-6">
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#598cf2] flex items-center justify-center text-xs font-bold">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-[#598cf2] flex items-center justify-center text-xs font-bold">
               ✓
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">Welcome</span>
+            <span className="text-sm font-medium text-text-muted">Welcome</span>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-[#598cf2] text-white flex items-center justify-center text-xs font-bold shadow-sm">
               2
             </div>
-            <span className="text-sm font-semibold text-white">Git account</span>
+            <span className="text-sm font-semibold text-text-primary">Git account</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-text-muted flex items-center justify-center text-xs font-medium">
               3
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">AI provider</span>
+            <span className="text-sm font-medium text-text-muted">AI provider</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="w-6 h-6 rounded-full bg-[#252b3a] text-[#878fa1] flex items-center justify-center text-xs font-medium">
+            <div className="w-6 h-6 rounded-full bg-app-elevated text-text-muted flex items-center justify-center text-xs font-medium">
               4
             </div>
-            <span className="text-sm font-medium text-[#878fa1]">Workspace</span>
+            <span className="text-sm font-medium text-text-muted">Workspace</span>
           </div>
         </div>
       </div>
