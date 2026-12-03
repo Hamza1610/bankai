@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FolderOpen, PanelRightClose, PanelRightOpen, Settings } from 'lucide-react';
+import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 export type TopMenuActionId =
   | 'open-project'
@@ -20,6 +20,7 @@ export type TopMenuActionId =
   | 'go-to-symbol'
   | 'go-to-line'
   | 'new-terminal'
+  | 'new-terminal-editor'
   | 'clear-terminal'
   | 'run-reindex'
   | 'policy-guide'
@@ -62,6 +63,7 @@ const MENU_DEFINITIONS: Record<string, MenuItemDef[]> = {
   ],
   Terminal: [
     { id: 'new-terminal', label: 'New Terminal Session' },
+    { id: 'new-terminal-editor', label: 'Open Terminal in Editor Tab' },
     { id: 'clear-terminal', label: 'Clear Terminal' },
     { id: 'run-reindex', label: 'Re-index Workspace Symbols' },
   ],
@@ -163,7 +165,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                 <div
                   role="menu"
                   aria-label={`${menu} menu`}
-                  className="absolute left-0 top-full mt-1 w-64 rounded-xl bg-[#1f2430] border border-[#2b3548] shadow-2xl py-1.5 z-50"
+                  className="absolute left-0 top-full mt-1 w-64 rounded-xl bg-app-surface border border-app-border shadow-2xl py-1.5 z-50"
                 >
                   {MENU_DEFINITIONS[menu].map((item) => (
                     <button
@@ -171,11 +173,11 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                       type="button"
                       role="menuitem"
                       onClick={() => triggerAction(item.id)}
-                      className="w-full px-3.5 py-1.5 text-left text-xs text-[#d1d5db] hover:bg-[#2a406c] hover:text-white flex items-center justify-between gap-3 cursor-pointer"
+                      className="w-full px-3.5 py-1.5 text-left text-xs text-text-secondary hover:bg-[#2a406c] hover:text-white flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <span>{item.label}</span>
                       {item.shortcut && (
-                        <span className="text-[11px] font-mono text-[#878fa1]">{item.shortcut}</span>
+                        <span className="text-[11px] font-mono text-text-muted">{item.shortcut}</span>
                       )}
                     </button>
                   ))}
@@ -194,28 +196,6 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 
       {/* Right Workspace Actions */}
       <div className="flex items-center gap-2">
-        {onOpenProject && (
-          <button
-            type="button"
-            onClick={onOpenProject}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-text-secondary hover:text-text-primary hover:bg-app-elevated transition-colors cursor-pointer"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            <span>Open project</span>
-          </button>
-        )}
-
-        {onOpenSettings && (
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-text-secondary hover:text-text-primary hover:bg-app-elevated transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Settings</span>
-          </button>
-        )}
-
         {onToggleAiPanel && (
           <button
             type="button"
