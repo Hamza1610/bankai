@@ -4,6 +4,8 @@ pub mod indexer;
 pub mod projects;
 pub mod pty;
 pub mod vault;
+pub mod voice_audio;
+pub mod voice_models;
 
 use db::{
     ActivityRecord, AppPreferencesRecord, ChatContextItem, ChatMessageRecord, ChatSessionRecord,
@@ -497,6 +499,83 @@ async fn verify_host_in_browser(
     .await
 }
 
+#[tauri::command]
+fn get_voice_pack_status(app: AppHandle) -> Result<voice_models::VoicePackStatus, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed locating app local data directory: {e}"))?;
+    Ok(voice_models::inspect_voice_pack_status(&dir))
+}
+
+#[tauri::command]
+async fn download_voice_pack(app: AppHandle) -> Result<voice_models::VoicePackStatus, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed locating app local data directory: {e}"))?;
+    voice_models::download_voice_pack_impl(Some(&app), &dir, voice_models::DEFAULT_VOICE_PACK_SPECS)
+        .await
+}
+
+#[tauri::command]
+fn delete_voice_pack(app: AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed locating app local data directory: {e}"))?;
+    voice_models::delete_voice_pack_dir(&dir)
+}
+
+#[tauri::command]
+fn read_voice_model_asset(app: AppHandle, relative_path: String) -> Result<tauri::ipc::Response, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed locating app local data directory: {e}"))?;
+    let target = voice_models::resolve_voice_asset_path(&dir, &relative_path)?;
+    let bytes = std::fs::read(&target)
+        .map_err(|e| format!("Failed reading cached voice asset {relative_path}: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+fn start_native_mic_capture(
+    app: AppHandle,
+    recorder: State<'_, voice_audio::NativeMicRecorder>,
+    device_name: Option<String>,
+) -> Result<String, String> {
+    recorder.start(app, device_name)
+}
+
+#[tauri::command]
+fn stop_native_mic_capture(
+    recorder: State<'_, voice_audio::NativeMicRecorder>,
+) -> Result<(), String> {
+    recorder.stop();
+    Ok(())
+}
+
+#[tauri::command]
+async fn record_native_mic_sample(
+    duration_ms: Option<u64>,
+    device_name: Option<String>,
+) -> Result<voice_audio::NativeMicSampleResult, String> {
+    let dur = duration_ms.unwrap_or(2500);
+    tauri::async_runtime::spawn_blocking(move || {
+        voice_audio::record_native_sample_blocking(dur, device_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Native mic test task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn play_native_wav_bytes(wav_bytes: Vec<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || voice_audio::play_native_wav_bytes_blocking(&wav_bytes))
+        .await
+        .map_err(|e| format!("Native audio playback task failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -514,6 +593,35 @@ pub fn run() {
             app.manage(PtyManager::default());
             app.manage(secret_vault);
             app.manage(http_proxy::HostClearanceStore::default());
+            app.manage(voice_audio::NativeMicRecorder::default());
+
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::glib::object::ObjectExt;
+                use webkit2gtk::{
+                    DeviceInfoPermissionRequest, PermissionRequestExt, SettingsExt,
+                    UserMediaPermissionRequest, WebViewExt,
+                };
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.with_webview(|webview| {
+                        let wk_webview = webview.inner();
+                        if let Some(settings) = WebViewExt::settings(&wk_webview) {
+                            settings.set_enable_media_stream(true);
+                        }
+                        wk_webview.connect_permission_request(|_, request| {
+                            if request.is::<UserMediaPermissionRequest>()
+                                || request.is::<DeviceInfoPermissionRequest>()
+                            {
+                                request.allow();
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                    });
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -567,6 +675,14 @@ pub fn run() {
             clear_local_history,
             proxy_http_request,
             verify_host_in_browser,
+            get_voice_pack_status,
+            download_voice_pack,
+            delete_voice_pack,
+            read_voice_model_asset,
+            start_native_mic_capture,
+            stop_native_mic_capture,
+            record_native_mic_sample,
+            play_native_wav_bytes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
