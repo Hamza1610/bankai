@@ -22,12 +22,16 @@ import type {
   IndexSummary,
   LlmProviderRecord,
   LocalDataStatsRecord,
+  NativeMicChunkEvent,
+  NativeMicSampleResult,
   OpenTabRecord,
   PartnerMode,
   ProjectRecord,
   PtySpawnInfo,
   SearchMatch,
   SymbolEdgeRecord,
+  VoicePackProgressEvent,
+  VoicePackStatus,
   WorkspaceLayoutRecord,
 } from './types';
 
@@ -381,5 +385,65 @@ export const backendApi = {
       instanceUrl,
       userAgent: userAgent ?? null,
     });
+  },
+
+  getVoicePackStatus(): Promise<VoicePackStatus> {
+    ensureTauri();
+    return invoke('get_voice_pack_status');
+  },
+
+  downloadVoicePack(): Promise<VoicePackStatus> {
+    ensureTauri();
+    return invoke('download_voice_pack');
+  },
+
+  deleteVoicePack(): Promise<void> {
+    ensureTauri();
+    return invoke('delete_voice_pack');
+  },
+
+  readVoiceModelAsset(relativePath: string): Promise<ArrayBuffer> {
+    ensureTauri();
+    return invoke<ArrayBuffer>('read_voice_model_asset', { relativePath });
+  },
+
+  startNativeMicCapture(deviceName?: string): Promise<string> {
+    ensureTauri();
+    return invoke('start_native_mic_capture', { deviceName: deviceName ?? null });
+  },
+
+  stopNativeMicCapture(): Promise<void> {
+    ensureTauri();
+    return invoke('stop_native_mic_capture');
+  },
+
+  recordNativeMicSample(durationMs = 2500, deviceName?: string): Promise<NativeMicSampleResult> {
+    ensureTauri();
+    return invoke('record_native_mic_sample', {
+      durationMs,
+      deviceName: deviceName ?? null,
+    });
+  },
+
+  playNativeWavBytes(wavBytes: Uint8Array | number[]): Promise<void> {
+    ensureTauri();
+    return invoke('play_native_wav_bytes', {
+      wavBytes: Array.isArray(wavBytes) ? wavBytes : Array.from(wavBytes),
+    });
+  },
+
+  onNativeMicAudio(cb: (ev: NativeMicChunkEvent) => void): Promise<UnlistenFn> {
+    ensureTauri();
+    return listen<NativeMicChunkEvent>('native-mic-audio', (ev) => cb(ev.payload));
+  },
+
+  onNativeMicError(cb: (ev: { message: string }) => void): Promise<UnlistenFn> {
+    ensureTauri();
+    return listen<{ message: string }>('native-mic-error', (ev) => cb(ev.payload));
+  },
+
+  onVoicePackProgress(cb: (event: VoicePackProgressEvent) => void): Promise<UnlistenFn> {
+    ensureTauri();
+    return listen<VoicePackProgressEvent>('voice-pack-progress', (ev) => cb(ev.payload));
   },
 };

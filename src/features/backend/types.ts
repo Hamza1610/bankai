@@ -250,3 +250,37 @@ export interface HostVerificationResult {
   origin: string;
   cookieCount: number;
 }
+
+export type VoicePackState = 'ready' | 'missing' | 'partial' | 'corrupt';
+
+export interface VoicePackStatus {
+  status: VoicePackState;
+  rootDir: string;
+  totalBytes: number;
+  downloadedFiles: number;
+  requiredFiles: number;
+  missingFiles: string[];
+  errorMessage: string | null;
+}
+
+export interface VoicePackProgressEvent {
+  currentFile: string;
+  filesCompleted: number;
+  totalFiles: number;
+  bytesDownloaded: number;
+  totalBytes: number;
+  status: 'downloading' | 'verifying' | 'ready' | 'error';
+}
+
+export interface NativeMicChunkEvent {
+  seq: number;
+  samples: number[];
+  rms: number;
+}
+
+export interface NativeMicSampleResult {
+  pcm16k: number[];
+  peakRms: number;
+  byteCount: number;
+  wavBytes: number[];
+}
