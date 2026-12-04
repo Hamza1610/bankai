@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -23,6 +23,15 @@ import {
   GitAccountProfile,
   GitForgeType,
 } from '@/features/git-providers';
+import {
+  createBrowserSpeechTts,
+  enumerateAudioDevices,
+  MicStreamHandle,
+  startMicStream,
+  TtsEngine,
+} from '@/features/voice/audioPipeline';
+import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
+import { transcribeWithWhisperWorker } from '@/features/voice/neuralWorkerClient';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
   AppPreferencesRecord,
@@ -31,6 +40,8 @@ import type {
   LlmProviderRecord,
   LocalDataStatsRecord,
   PartnerMode,
+  VoicePackProgressEvent,
+  VoicePackStatus,
 } from '@/features/backend/types';
 
 export type SettingsTab =
@@ -82,6 +93,10 @@ export interface SettingsService {
   saveAppPreferences: (prefs: AppPreferencesRecord) => Promise<AppPreferencesRecord>;
   getLocalDataStats: () => Promise<LocalDataStatsRecord>;
   clearLocalHistory: () => Promise<void>;
+  getVoicePackStatus?: () => Promise<VoicePackStatus>;
+  downloadVoicePack?: () => Promise<VoicePackStatus>;
+  deleteVoicePack?: () => Promise<void>;
+  onVoicePackProgress?: (cb: (event: VoicePackProgressEvent) => void) => Promise<() => void>;
 }
 
 const defaultSettingsService: SettingsService = {
@@ -126,6 +141,26 @@ const defaultSettingsService: SettingsService = {
         }),
   clearLocalHistory: () =>
     isTauriRuntime() ? backendApi.clearLocalHistory() : Promise.resolve(),
+  getVoicePackStatus: () =>
+    isTauriRuntime()
+      ? backendApi.getVoicePackStatus()
+      : Promise.resolve({
+          status: 'missing',
+          rootDir: '',
+          totalBytes: 0,
+          downloadedFiles: 0,
+          requiredFiles: 14,
+          missingFiles: [],
+          errorMessage: null,
+        }),
+  downloadVoicePack: () =>
+    isTauriRuntime()
+      ? backendApi.downloadVoicePack()
+      : Promise.reject(new Error('Voice pack download requires desktop Tauri runtime.')),
+  deleteVoicePack: () =>
+    isTauriRuntime() ? backendApi.deleteVoicePack() : Promise.resolve(),
+  onVoicePackProgress: (cb) =>
+    isTauriRuntime() ? backendApi.onVoicePackProgress(cb) : Promise.resolve(() => {}),
 };
 
 interface SettingsPageProps {
@@ -139,6 +174,7 @@ interface SettingsPageProps {
   onLlmConfigUpdated: (config: VerifiedLlmConfig | null) => void;
   onGitAccountUpdated: (account: GitAccountProfile | null) => void;
   onPreferencesUpdated: (prefs: AppPreferencesRecord) => void;
+  onVoicePackStatusChange?: (status: VoicePackStatus) => void;
   onLocalHistoryCleared?: () => void;
   service?: SettingsService;
   verifyHostFn?: (instanceUrl: string, userAgent: string) => Promise<HostVerificationResult>;
@@ -155,6 +191,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onLlmConfigUpdated,
   onGitAccountUpdated,
   onPreferencesUpdated,
+  onVoicePackStatusChange,
   onLocalHistoryCleared,
   service = defaultSettingsService,
   verifyHostFn,
@@ -186,7 +223,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [showStyleModal, setShowStyleModal] = useState(false);
   const [showAudioDevicesModal, setShowAudioDevicesModal] = useState(false);
   const [enumeratedInputs, setEnumeratedInputs] = useState<MediaDeviceInfo[]>([]);
+  const [enumeratedOutputs, setEnumeratedOutputs] = useState<MediaDeviceInfo[]>([]);
   const [showShortcutModal, setShowShortcutModal] = useState(false);
+  const [voicePackStatus, setVoicePackStatus] = useState<VoicePackStatus | null>(null);
+  const [voicePackDownloading, setVoicePackDownloading] = useState(false);
+  const [voicePackProgress, setVoicePackProgress] = useState<VoicePackProgressEvent | null>(null);
+  const [voicePackError, setVoicePackError] = useState<string | null>(null);
+  const [voiceTesting, setVoiceTesting] = useState(false);
+  const [voiceTestState, setVoiceTestState] = useState<string | null>(null);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestLevel, setMicTestLevel] = useState(0);
+  const [micTestState, setMicTestState] = useState<string | null>(null);
+  const [recordedMicSample, setRecordedMicSample] = useState<{
+    pcm16k: number[];
+    wavBytes: number[];
+    peakRms: number;
+    byteCount: number;
+  } | null>(null);
+  const [transcribingSample, setTranscribingSample] = useState(false);
+  const [sampleTranscript, setSampleTranscript] = useState<string | null>(null);
+
+  const voiceTestEngineRef = useRef<TtsEngine | null>(null);
+  const micTestHandleRef = useRef<MicStreamHandle | null>(null);
+  const micTestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const micPeakRmsRef = useRef(0);
 
   // Keybindings state
   const [keybindingSearch, setKeybindingSearch] = useState('');
@@ -202,14 +262,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const loadAll = useCallback(async () => {
     try {
-      const [llms, gits, stats] = await Promise.all([
+      const [llms, gits, stats, vpStatus] = await Promise.all([
         service.listLlmProviders(),
         service.listGitAccounts(),
         service.getLocalDataStats(),
+        service.getVoicePackStatus ? service.getVoicePackStatus().catch(() => null) : Promise.resolve(null),
       ]);
       setLlmRecords(llms);
       setGitRecords(gits);
       setLocalStats(stats);
+      if (vpStatus) {
+        setVoicePackStatus(vpStatus);
+        onVoicePackStatusChange?.(vpStatus);
+      }
     } catch {
       // Ignore transient errors
     }
@@ -218,6 +283,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    return () => {
+      voiceTestEngineRef.current?.stop();
+      micTestHandleRef.current?.stop();
+      if (micTestTimerRef.current !== null) {
+        clearTimeout(micTestTimerRef.current);
+      }
+    };
+  }, []);
 
   const updatePrefs = async (patch: Partial<AppPreferencesRecord>) => {
     const next: AppPreferencesRecord = {
@@ -510,16 +585,241 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return null;
   };
 
-  const openAudioConfigure = async () => {
-    setShowAudioDevicesModal(true);
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+  const handleDownloadVoicePack = async () => {
+    if (!service.downloadVoicePack) return;
+    setVoicePackDownloading(true);
+    setVoicePackError(null);
+    setVoicePackProgress(null);
+
+    let unlisten: (() => void) | null = null;
+    try {
+      if (service.onVoicePackProgress) {
+        unlisten = await service.onVoicePackProgress((ev) => setVoicePackProgress(ev));
+      }
+      const nextStatus = await service.downloadVoicePack();
+      setVoicePackStatus(nextStatus);
+      onVoicePackStatusChange?.(nextStatus);
+      setStatusMessage('Downloaded Kokoro-82M + Whisper local neural voice pack.');
+    } catch (err: any) {
+      setVoicePackError(typeof err === 'string' ? err : err?.message || 'Voice pack download failed.');
+    } finally {
+      unlisten?.();
+      setVoicePackDownloading(false);
+    }
+  };
+
+  const handleDeleteVoicePack = async () => {
+    if (!service.deleteVoicePack) return;
+    setVoicePackError(null);
+    try {
+      await service.deleteVoicePack();
+      const nextStatus = service.getVoicePackStatus
+        ? await service.getVoicePackStatus()
+        : {
+            status: 'missing' as const,
+            rootDir: voicePackStatus?.rootDir || '',
+            totalBytes: 0,
+            downloadedFiles: 0,
+            requiredFiles: voicePackStatus?.requiredFiles || 14,
+            missingFiles: [],
+            errorMessage: null,
+          };
+      setVoicePackStatus(nextStatus);
+      onVoicePackStatusChange?.(nextStatus);
+      setVoicePackProgress(null);
+      setStatusMessage('Removed local neural voice pack.');
+    } catch (err: any) {
+      setVoicePackError(typeof err === 'string' ? err : err?.message || 'Failed removing voice pack.');
+    }
+  };
+
+  const handleTestVoiceOutput = async (
+    sampleText = 'Hello from Bankai. Local neural voice is active.'
+  ) => {
+    setVoicePackError(null);
+    voiceTestEngineRef.current?.stop();
+
+    const packReady = voicePackStatus?.status === 'ready';
+    const engine = packReady
+      ? createKokoroTtsEngine({ isPackReady: () => true })
+      : createBrowserSpeechTts();
+
+    if (!engine.isAvailable()) {
+      setVoicePackError(
+        'No active voice synthesis engine available. Download the Neural Voice Pack above first.'
+      );
+      return;
+    }
+
+    voiceTestEngineRef.current = engine;
+    setVoiceTesting(true);
+    setMicTestState(null);
+    setVoiceTestState(
+      packReady ? 'Synthesizing Kokoro-82M voice sample...' : 'Speaking browser speech sample...'
+    );
+
+    let playbackFailed = false;
+    await engine.speak(sampleText, {
+      outputDeviceId: preferences.audioOutputDevice,
+      onStage: (stage) => setVoiceTestState(stage),
+      onStart: () => {
+        setVoiceTestState(
+          packReady ? 'Playing Kokoro-82M sample...' : 'Playing browser speech sample...'
+        );
+      },
+      onEnd: () => {
+        setVoiceTesting(false);
+        if (!playbackFailed) {
+          setVoiceTestState('Voice output playback completed.');
+        }
+      },
+      onError: (msg) => {
+        playbackFailed = true;
+        setVoiceTesting(false);
+        setVoiceTestState(null);
+        setVoicePackError(msg);
+      },
+    });
+  };
+
+  const handleTestMicrophone = async () => {
+    setVoicePackError(null);
+    setSampleTranscript(null);
+    setRecordedMicSample(null);
+
+    if (micTesting) {
+      micTestHandleRef.current?.stop();
+      micTestHandleRef.current = null;
+      if (micTestTimerRef.current !== null) {
+        clearTimeout(micTestTimerRef.current);
+        micTestTimerRef.current = null;
+      }
+      setMicTesting(false);
+      setMicTestLevel(0);
+      setMicTestState(null);
+      return;
+    }
+
+    if (isTauriRuntime()) {
       try {
-        const list = await navigator.mediaDevices.enumerateDevices();
-        setEnumeratedInputs(list.filter((d) => d.kind === 'audioinput'));
-      } catch {
-        setEnumeratedInputs([]);
+        setMicTesting(true);
+        setMicTestState('Recording 2.5s via PulseAudio...');
+        const res = await backendApi.recordNativeMicSample(2500, preferences.audioInputDevice);
+        setMicTesting(false);
+        const kb = (res.byteCount / 1024).toFixed(1);
+        const peakPct = Math.round(res.peakRms * 100);
+        setMicTestLevel(Math.min(1, res.peakRms * 2.5));
+
+        if (res.peakRms < 0.002) {
+          setMicTestState(null);
+          setVoicePackError(
+            `Recorded ${kb} KB of silence (0% peak). Unmute or check your Windows microphone input.`
+          );
+          return;
+        }
+
+        setRecordedMicSample(res);
+        setMicTestState(`Captured ${kb} KB · Peak ${peakPct}%`);
+        return;
+      } catch (nativeErr: unknown) {
+        setMicTesting(false);
+        const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
+        if (!msg.includes('NATIVE_CAPTURE_UNAVAILABLE')) {
+          setMicTestState(null);
+          setVoicePackError(msg);
+          return;
+        }
       }
     }
+
+    try {
+      micPeakRmsRef.current = 0;
+      setMicTestState('Listening for 2.5 seconds...');
+      const handle = await startMicStream(preferences.audioInputDevice, (lvl) => {
+        if (lvl > micPeakRmsRef.current) micPeakRmsRef.current = lvl;
+        setMicTestLevel(lvl);
+      });
+      micTestHandleRef.current = handle;
+      setMicTesting(true);
+      micTestTimerRef.current = setTimeout(() => {
+        handle.stop();
+        micTestHandleRef.current = null;
+        micTestTimerRef.current = null;
+        setMicTesting(false);
+        const peakPct = Math.round(micPeakRmsRef.current * 100);
+        if (micPeakRmsRef.current < 0.002) {
+          setMicTestState(null);
+          setVoicePackError('No audio signal detected on microphone (0% peak). Check mute/permissions.');
+        } else {
+          setMicTestState(`Microphone audio detected · Peak ${peakPct}%`);
+        }
+      }, 2500);
+    } catch (err: any) {
+      setMicTesting(false);
+      setMicTestLevel(0);
+      setMicTestState(null);
+      setVoicePackError(
+        err?.message ||
+          'Microphone permission or device error. On Linux/WSL verify PulseAudio audio input.'
+      );
+    }
+  };
+
+  const handlePlayRecordedSample = async () => {
+    if (!recordedMicSample) return;
+    setVoicePackError(null);
+    try {
+      await backendApi.playNativeWavBytes(recordedMicSample.wavBytes);
+    } catch (err: unknown) {
+      setVoicePackError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTranscribeRecordedSample = async () => {
+    if (!recordedMicSample) return;
+    setVoicePackError(null);
+    setVoiceTestState(null);
+    setTranscribingSample(true);
+    setSampleTranscript(null);
+    try {
+      const txt = await transcribeWithWhisperWorker(
+        new Float32Array(recordedMicSample.pcm16k),
+        (stage) => setMicTestState(stage)
+      );
+      setSampleTranscript(txt || '[No words recognized — try speaking louder closer to mic]');
+      setMicTestState(`Whisper finished (${(recordedMicSample.byteCount / 1024).toFixed(1)} KB analyzed)`);
+    } catch (err: unknown) {
+      setMicTestState(null);
+      setVoicePackError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTranscribingSample(false);
+    }
+  };
+
+  const handleActivateLlmRecord = async (rec: LlmProviderRecord) => {
+    const saved = await service.saveLlmProvider({ ...rec, isDefault: true }, '');
+    let decryptedKey = activeLlmConfig?.provider === rec.provider ? activeLlmConfig.apiKey : '';
+    if (!decryptedKey && rec.secretRef && isTauriRuntime()) {
+      decryptedKey = (await backendApi.getSecret(rec.secretRef).catch(() => null)) || '';
+    }
+    onLlmConfigUpdated({
+      provider: saved.provider,
+      endpointUrl: saved.endpointUrl,
+      apiKey: decryptedKey,
+      selectedModel: saved.selectedModel,
+      explanationModel: saved.explanationModel,
+      voicePartnerMode: saved.voicePartnerMode,
+      voiceSupported: saved.voiceSupported,
+    });
+    await loadAll();
+    setStatusMessage(`Active LLM switched to ${saved.provider} (${saved.selectedModel}).`);
+  };
+
+  const openAudioConfigure = async () => {
+    setShowAudioDevicesModal(true);
+    const { inputs, outputs } = await enumerateAudioDevices();
+    setEnumeratedInputs(inputs);
+    setEnumeratedOutputs(outputs);
   };
 
   return (
@@ -604,6 +904,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     ] as const
                   ).map((item) => {
                     const rec = getLlmDisplayRecord(item.id);
+                    const isActiveDefault =
+                      activeLlmConfig?.provider === item.id || (!activeLlmConfig && Boolean(rec?.isDefault));
                     return (
                       <div
                         key={item.id}
@@ -617,7 +919,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                 Model: <span className="font-mono text-text-primary">{rec.selectedModel}</span> · Roles:{' '}
                                 {rec.voiceSupported ? 'Explanation, Voice' : 'Explanation'}
                               </p>
-                              <p className="text-xs text-emerald-400 mt-1">Connected</p>
+                              <p className="text-xs text-emerald-400 mt-1 flex items-center gap-1.5">
+                                <span>Connected</span>
+                                {isActiveDefault && <span>· Active</span>}
+                              </p>
                             </>
                           ) : (
                             <>
@@ -631,13 +936,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => openLlmEditor(item.id)}
-                          className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer shrink-0"
-                        >
-                          {rec ? 'Edit' : 'Add'}
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {rec && !isActiveDefault && rec.id && (
+                            <button
+                              type="button"
+                              onClick={() => void handleActivateLlmRecord(rec)}
+                              className="px-3 py-2 rounded-lg bg-[#4b7beb]/15 hover:bg-[#4b7beb]/25 border border-[#598cf2]/40 text-xs font-medium text-[#598cf2] cursor-pointer"
+                            >
+                              Set Active
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openLlmEditor(item.id)}
+                            className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
+                          >
+                            {rec ? 'Edit' : 'Add'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -804,6 +1120,150 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     >
                       Edit
                     </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-base font-semibold text-text-primary">
+                          Local Neural Voice Pack (Kokoro-82M + Whisper)
+                        </h3>
+                        <p className="text-xs text-text-muted mt-1">
+                          Status:{' '}
+                          <span className="font-medium text-text-primary">
+                            {voicePackDownloading
+                              ? 'Downloading...'
+                              : voicePackStatus?.status === 'ready'
+                              ? `Ready (Kokoro-82M + Whisper · ${(
+                                  voicePackStatus.totalBytes /
+                                  (1024 * 1024)
+                                ).toFixed(1)} MB)`
+                              : voicePackStatus?.status === 'partial'
+                              ? `Partial (${voicePackStatus.downloadedFiles}/${voicePackStatus.requiredFiles} files)`
+                              : voicePackStatus?.status === 'corrupt'
+                              ? 'Corrupt cache'
+                              : 'Not downloaded (using browser speech fallback)'}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {voicePackStatus?.status === 'ready' ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteVoicePack()}
+                            disabled={voicePackDownloading}
+                            className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-rose-950/50 border border-app-border hover:border-rose-500/40 text-xs font-medium text-text-secondary hover:text-rose-300 cursor-pointer disabled:opacity-50"
+                          >
+                            Remove pack
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadVoicePack()}
+                            disabled={voicePackDownloading}
+                            className="px-4 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                          >
+                            {voicePackDownloading
+                              ? 'Downloading...'
+                              : voicePackStatus?.status === 'partial' ||
+                                voicePackStatus?.status === 'corrupt'
+                              ? 'Repair / Re-download'
+                              : 'Download Voice Pack'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {voicePackDownloading && voicePackProgress && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-text-muted">
+                          <span className="truncate font-mono">{voicePackProgress.currentFile || 'Preparing...'}</span>
+                          <span>
+                            {voicePackProgress.filesCompleted}/{voicePackProgress.totalFiles} files
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-app-editor overflow-hidden">
+                          <div
+                            className="h-full bg-[#4b7beb] transition-all"
+                            style={{
+                              width: `${
+                                voicePackProgress.totalFiles > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.round(
+                                        (voicePackProgress.filesCompleted /
+                                          voicePackProgress.totalFiles) *
+                                          100
+                                      )
+                                    )
+                                  : 10
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestVoiceOutput()}
+                        disabled={voicePackDownloading || voiceTesting}
+                        className="px-3 py-1.5 rounded-lg bg-app-editor hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer disabled:opacity-50"
+                      >
+                        {voiceTesting ? 'Testing Voice...' : 'Test Voice Output'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestMicrophone()}
+                        disabled={voicePackDownloading}
+                        className="px-3 py-1.5 rounded-lg bg-app-editor hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer disabled:opacity-50"
+                      >
+                        {micTesting ? 'Stop Mic Test' : 'Test Microphone'}
+                      </button>
+                      {recordedMicSample && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handlePlayRecordedSample()}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs font-medium text-emerald-300 cursor-pointer"
+                          >
+                            Play Recorded Clip
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleTranscribeRecordedSample()}
+                            disabled={transcribingSample || voicePackStatus?.status !== 'ready'}
+                            className="px-3 py-1.5 rounded-lg bg-[#4b7beb]/15 hover:bg-[#4b7beb]/25 border border-[#598cf2]/40 text-xs font-medium text-[#598cf2] cursor-pointer disabled:opacity-50"
+                          >
+                            {transcribingSample ? 'Transcribing...' : 'Transcribe Sample'}
+                          </button>
+                        </>
+                      )}
+                      {voiceTestState && (
+                        <span className="text-xs text-emerald-400">{voiceTestState}</span>
+                      )}
+                      {micTestState && (
+                        <span className="text-xs text-[#598cf2]">
+                          {micTestState}
+                          {micTesting ? ` (${Math.round(micTestLevel * 100)}%)` : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    {sampleTranscript && (
+                      <div className="p-2.5 rounded-lg bg-app-editor border border-app-border text-xs text-text-primary">
+                        <span className="text-text-muted">Whisper heard: </span>
+                        <span className="font-medium">{sampleTranscript}</span>
+                      </div>
+                    )}
+
+                    {(voicePackError || voicePackStatus?.errorMessage) && (
+                      <p role="alert" className="text-xs text-rose-400">
+                        {voicePackError || voicePackStatus?.errorMessage}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1351,39 +1811,92 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <h3 className="text-base font-bold">Configure Audio Devices</h3>
               <button
                 type="button"
+                aria-label="Close audio devices"
                 onClick={() => setShowAudioDevicesModal(false)}
                 className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
             <div className="space-y-2 text-xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                Input device (Microphone)
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  void updatePrefs({ audioInputDevice: 'System microphone' });
-                  setShowAudioDevicesModal(false);
-                }}
-                className="w-full p-2.5 rounded-lg bg-app-editor border border-app-border text-left cursor-pointer"
+                onClick={() => void updatePrefs({ audioInputDevice: 'System microphone' })}
+                className={`w-full p-2.5 rounded-lg border text-left cursor-pointer ${
+                  preferences.audioInputDevice === 'System microphone'
+                    ? 'bg-[#4b7beb]/15 border-[#598cf2] text-text-primary'
+                    : 'bg-app-editor border-app-border text-text-secondary'
+                }`}
               >
                 System microphone (default)
               </button>
               {enumeratedInputs.map((d, idx) => {
                 const label = d.label || `Microphone ${idx + 1}`;
+                const selected = preferences.audioInputDevice === label || preferences.audioInputDevice === d.deviceId;
                 return (
                   <button
-                    key={d.deviceId || idx}
+                    key={d.deviceId || `in-${idx}`}
                     type="button"
-                    onClick={() => {
-                      void updatePrefs({ audioInputDevice: label });
-                      setShowAudioDevicesModal(false);
-                    }}
-                    className="w-full p-2.5 rounded-lg bg-app-editor border border-app-border text-left cursor-pointer"
+                    onClick={() => void updatePrefs({ audioInputDevice: label })}
+                    className={`w-full p-2.5 rounded-lg border text-left cursor-pointer ${
+                      selected
+                        ? 'bg-[#4b7beb]/15 border-[#598cf2] text-text-primary'
+                        : 'bg-app-editor border-app-border text-text-secondary'
+                    }`}
                   >
                     {label}
                   </button>
                 );
               })}
+            </div>
+
+            <div className="space-y-2 text-xs pt-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                Output device (Speaker / Headphones)
+              </div>
+              <button
+                type="button"
+                onClick={() => void updatePrefs({ audioOutputDevice: 'System speakers' })}
+                className={`w-full p-2.5 rounded-lg border text-left cursor-pointer ${
+                  preferences.audioOutputDevice === 'System speakers'
+                    ? 'bg-[#4b7beb]/15 border-[#598cf2] text-text-primary'
+                    : 'bg-app-editor border-app-border text-text-secondary'
+                }`}
+              >
+                System speakers (default)
+              </button>
+              {enumeratedOutputs.map((d, idx) => {
+                const label = d.label || `Speaker ${idx + 1}`;
+                const selected = preferences.audioOutputDevice === label || preferences.audioOutputDevice === d.deviceId;
+                return (
+                  <button
+                    key={d.deviceId || `out-${idx}`}
+                    type="button"
+                    onClick={() => void updatePrefs({ audioOutputDevice: label })}
+                    className={`w-full p-2.5 rounded-lg border text-left cursor-pointer ${
+                      selected
+                        ? 'bg-[#4b7beb]/15 border-[#598cf2] text-text-primary'
+                        : 'bg-app-editor border-app-border text-text-secondary'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAudioDevicesModal(false)}
+                className="px-4 py-1.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold cursor-pointer"
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   Plus,
   Sparkles,
+  Square,
   Volume2,
   X,
 } from 'lucide-react';
@@ -23,6 +24,22 @@ import {
   WorkspaceAction,
 } from '@/features/ai-orchestrator/actions';
 import { buildGroundedPartnerMessages } from '@/features/ai-orchestrator/promptBuilder';
+import {
+  createBrowserSpeechStt,
+  createBrowserSpeechTts,
+  createSpeechQueue,
+  enumerateAudioDevices,
+  matchesPushToTalkRelease,
+  matchesPushToTalkShortcut,
+  MicStreamHandle,
+  resolveAudioInputConstraint,
+  SpeechQueueController,
+  startMicStream,
+  SttEngine,
+  TtsEngine,
+} from '@/features/voice/audioPipeline';
+import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
+import { createWhisperSttEngine } from '@/features/voice/whisperStt';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
   ChatContextItem,
@@ -130,7 +147,15 @@ interface AttachedContext extends ChatContextItem {
   snippet?: string;
 }
 
-interface AiPartnerPanelProps {
+export interface AudioPreferencesInput {
+  voiceGuidanceEnabled?: boolean;
+  micOffByDefault?: boolean;
+  audioInputDevice?: string;
+  audioOutputDevice?: string;
+  pushToTalkShortcut?: string;
+}
+
+export interface AiPartnerPanelProps {
   project: ProjectRecord;
   profile: ContributionProfileRecord | null;
   llmConfig: VerifiedLlmConfig | null;
@@ -139,6 +164,12 @@ interface AiPartnerPanelProps {
   activeFile: OpenEditorTab | null;
   highlightRange: HighlightRange | null;
   initialPartnerMode?: PartnerMode;
+  audioPreferences?: AudioPreferencesInput;
+  onUpdateAudioPreferences?: (patch: Partial<AudioPreferencesInput>) => void;
+  voicePackReady?: boolean;
+  voiceGreetingSeq?: number;
+  ttsEngine?: TtsEngine;
+  sttEngine?: SttEngine;
   pendingContextRequest?: {
     relativePath: string;
     startLine: number;
@@ -160,6 +191,12 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   activeFile,
   highlightRange,
   initialPartnerMode = 'teach',
+  audioPreferences,
+  onUpdateAudioPreferences,
+  voicePackReady = false,
+  voiceGreetingSeq = 0,
+  ttsEngine: customTtsEngine,
+  sttEngine: customSttEngine,
   pendingContextRequest,
   onOpenAndHighlight,
   onOpenSettings,
@@ -185,16 +222,89 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  const [voiceMode, setVoiceMode] = useState<'guidance' | 'push-to-talk' | 'text-only'>(
-    llmConfig?.voiceSupported ? 'guidance' : 'text-only'
+  const voicePackReadyRef = useRef(voicePackReady);
+  voicePackReadyRef.current = voicePackReady;
+
+  const resolvedTtsEngine = useMemo(() => {
+    if (customTtsEngine) return customTtsEngine;
+    if (voicePackReady) {
+      return createKokoroTtsEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
+    }
+    return createBrowserSpeechTts();
+  }, [customTtsEngine, voicePackReady]);
+
+  const resolvedSttEngine = useMemo(() => {
+    if (customSttEngine) return customSttEngine;
+    if (voicePackReady) {
+      return createWhisperSttEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
+    }
+    return createBrowserSpeechStt();
+  }, [customSttEngine, voicePackReady]);
+
+  const [voiceMode, setVoiceMode] = useState<'guidance' | 'push-to-talk' | 'text-only'>(() => {
+    if (audioPreferences?.voiceGuidanceEnabled === false) return 'text-only';
+    if (audioPreferences?.voiceGuidanceEnabled === true) return 'guidance';
+    return llmConfig?.voiceSupported ? 'guidance' : 'text-only';
+  });
+  const [localInputDevice, setLocalInputDevice] = useState(
+    audioPreferences?.audioInputDevice || 'System microphone'
+  );
+  const [localOutputDevice, setLocalOutputDevice] = useState(
+    audioPreferences?.audioOutputDevice || 'System speakers'
   );
   const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [sttDetail, setSttDetail] = useState<string | null>(null);
+  const [lastHeardTranscript, setLastHeardTranscript] = useState<string | null>(null);
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
 
   const feedEndRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<any>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const micStreamHandleRef = useRef<MicStreamHandle | null>(null);
+  const speechQueueRef = useRef<SpeechQueueController | null>(null);
+  const continuousWantedRef = useRef(false);
+  const sttActiveRef = useRef(false);
+  const listenEpochRef = useRef(0);
+  const pttActiveRef = useRef(false);
+  const pttPendingFlushRef = useRef(false);
+  const pttBufferRef = useRef('');
+  const unmountedRef = useRef(false);
+  const voiceModeRef = useRef(voiceMode);
+  const localInputDeviceRef = useRef(localInputDevice);
+  const shortcutRef = useRef(audioPreferences?.pushToTalkShortcut || 'Hold Space');
+  const submitPromptRef = useRef<(rawPrompt: string) => Promise<void>>(async () => {});
+  const startListeningRef = useRef<(continuousRearm?: boolean) => Promise<void>>(async () => {});
+
+  voiceModeRef.current = voiceMode;
+  localInputDeviceRef.current = localInputDevice;
+  shortcutRef.current = audioPreferences?.pushToTalkShortcut || 'Hold Space';
+
+  useEffect(() => {
+    if (audioPreferences?.audioInputDevice) {
+      setLocalInputDevice(audioPreferences.audioInputDevice);
+    }
+  }, [audioPreferences?.audioInputDevice]);
+
+  useEffect(() => {
+    if (audioPreferences?.audioOutputDevice) {
+      setLocalOutputDevice(audioPreferences.audioOutputDevice);
+    }
+  }, [audioPreferences?.audioOutputDevice]);
+
+  useEffect(() => {
+    speechQueueRef.current?.setOutputDevice(localOutputDevice);
+  }, [localOutputDevice]);
+
+  useEffect(() => {
+    if (audioPreferences?.voiceGuidanceEnabled === false) {
+      setVoiceMode('text-only');
+    } else if (audioPreferences?.voiceGuidanceEnabled === true && voiceModeRef.current === 'text-only') {
+      setVoiceMode('guidance');
+    }
+  }, [audioPreferences?.voiceGuidanceEnabled]);
 
   // Load persisted sessions for active project
   useEffect(() => {
@@ -256,12 +366,75 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     feedEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [messages.length]);
 
+  const stopCaptureHardware = useCallback((preserveContinuousIntent = false) => {
+    listenEpochRef.current += 1;
+    if (!preserveContinuousIntent) {
+      continuousWantedRef.current = false;
+    }
+    if (sttActiveRef.current) {
+      sttActiveRef.current = false;
+      resolvedSttEngine.stop();
+    }
+    if (micStreamHandleRef.current) {
+      micStreamHandleRef.current.stop();
+      micStreamHandleRef.current = null;
+    }
+    setIsListening(false);
+    setMicLevel(0);
+    setSttDetail(null);
+    setInterimTranscript('');
+  }, [resolvedSttEngine]);
+
   useEffect(() => {
+    const queue = createSpeechQueue(resolvedTtsEngine, {
+      outputDeviceId: localOutputDevice,
+      onQueueStart: () => {
+        setIsSpeaking(true);
+        // Self-echo guard: pause microphone capture while Partner is speaking.
+        if (sttActiveRef.current || micStreamHandleRef.current) {
+          stopCaptureHardware(true);
+        }
+      },
+      onQueueEnd: () => {
+        setIsSpeaking(false);
+        if (
+          !unmountedRef.current &&
+          continuousWantedRef.current &&
+          voiceModeRef.current === 'guidance'
+        ) {
+          void startListeningRef.current(true);
+        }
+      },
+      onError: (msg) => setAudioError(msg),
+    });
+    speechQueueRef.current = queue;
+
     return () => {
-      recognitionRef.current?.stop?.();
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      queue.cancelAll();
+      if (speechQueueRef.current === queue) {
+        speechQueueRef.current = null;
+      }
     };
-  }, []);
+  }, [resolvedTtsEngine, stopCaptureHardware]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      stopCaptureHardware(false);
+      speechQueueRef.current?.cancelAll();
+    };
+  }, [stopCaptureHardware]);
+
+  useEffect(() => {
+    if (voiceGreetingSeq > 0) {
+      if (voiceModeRef.current === 'text-only') {
+        setVoiceMode('guidance');
+        voiceModeRef.current = 'guidance';
+      }
+      speechQueueRef.current?.enqueue('Bankai voice partner is ready.');
+    }
+  }, [voiceGreetingSeq]);
 
   const handleNewChat = async () => {
     setChatError(null);
@@ -322,21 +495,17 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   );
 
   const speakGuidanceIfEnabled = (text: string) => {
-    if (voiceMode !== 'guidance') return;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text.slice(0, 500));
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        // Ignore TTS engine unavailability
-      }
-    }
+    if (voiceModeRef.current === 'text-only') return;
+    speechQueueRef.current?.enqueue(text);
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const prompt = promptInput.trim();
+  const handleStopSpeaking = () => {
+    speechQueueRef.current?.cancelAll();
+    setIsSpeaking(false);
+  };
+
+  const submitPromptText = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
     if (!prompt || isSending) return;
 
     setChatError(null);
@@ -443,71 +612,219 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     }
   };
 
+  submitPromptRef.current = submitPromptText;
+
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await submitPromptText(promptInput);
+  };
+
+  const startListeningSession = useCallback(
+    async (_continuousRearm = false) => {
+      setAudioError(null);
+      const listenSessionEpoch = ++listenEpochRef.current;
+
+      const { inputs, outputs } = await enumerateAudioDevices();
+      if (inputs.length > 0) setAudioDevices(inputs);
+      if (outputs.length > 0) setAudioOutputs(outputs);
+      if (unmountedRef.current || listenSessionEpoch !== listenEpochRef.current) return;
+
+      const preferredInput = localInputDeviceRef.current;
+      const constraint = resolveAudioInputConstraint(preferredInput, inputs);
+      const exactDeviceId =
+        typeof constraint.audio === 'object' &&
+        constraint.audio &&
+        'deviceId' in constraint.audio &&
+        typeof constraint.audio.deviceId === 'object' &&
+        constraint.audio.deviceId &&
+        'exact' in constraint.audio.deviceId
+          ? String(constraint.audio.deviceId.exact)
+          : undefined;
+
+      const flushPttIfReady = () => {
+        const buffered = pttBufferRef.current.trim();
+        if (pttPendingFlushRef.current && buffered) {
+          pttBufferRef.current = '';
+          pttPendingFlushRef.current = false;
+          void submitPromptRef.current(buffered);
+        }
+      };
+
+      const sttAvailable = resolvedSttEngine.isAvailable();
+      if (sttAvailable) {
+        try {
+          const started = await resolvedSttEngine.start({
+            inputDeviceId: exactDeviceId || preferredInput,
+            continuous: voiceModeRef.current === 'guidance',
+            interimResults: true,
+            lang: 'en-US',
+            onLevel: (lvl) => setMicLevel(lvl),
+            onStateChange: (_state, detail) => setSttDetail(detail ?? null),
+            onInterim: (interim) => {
+              setInterimTranscript(interim);
+            },
+            onFinal: (transcript) => {
+              setInterimTranscript('');
+              setLastHeardTranscript(transcript);
+              if (pttActiveRef.current) {
+                pttBufferRef.current = pttBufferRef.current
+                  ? `${pttBufferRef.current} ${transcript}`
+                  : transcript;
+                return;
+              }
+              if (pttPendingFlushRef.current) {
+                pttBufferRef.current = pttBufferRef.current
+                  ? `${pttBufferRef.current} ${transcript}`
+                  : transcript;
+                flushPttIfReady();
+                return;
+              }
+              if (voiceModeRef.current === 'guidance' && continuousWantedRef.current) {
+                void submitPromptRef.current(transcript);
+                return;
+              }
+              setPromptInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+            },
+            onError: (msg) => {
+              continuousWantedRef.current = false;
+              setAudioError(msg);
+              stopCaptureHardware(false);
+            },
+            onEnd: () => {
+              sttActiveRef.current = false;
+              if (micStreamHandleRef.current) {
+                micStreamHandleRef.current.stop();
+                micStreamHandleRef.current = null;
+              }
+              setIsListening(false);
+              setMicLevel(0);
+              setSttDetail(null);
+              setInterimTranscript('');
+              flushPttIfReady();
+            },
+          });
+
+          if (started) {
+            sttActiveRef.current = true;
+            setIsListening(true);
+
+            // Attach secondary RMS visualizer when browser SpeechRecognition owns transcription;
+            // Whisper STT streams RMS levels directly via onLevel from its own AudioContext capture.
+            if (
+              resolvedSttEngine.id === 'browser-speech' &&
+              typeof navigator !== 'undefined' &&
+              typeof navigator.mediaDevices?.getUserMedia === 'function'
+            ) {
+              void startMicStream(preferredInput, (lvl) => setMicLevel(lvl), inputs)
+                .then((handle) => {
+                  if (unmountedRef.current || listenSessionEpoch !== listenEpochRef.current) {
+                    handle.stop();
+                    return;
+                  }
+                  micStreamHandleRef.current = handle;
+                })
+                .catch(() => {
+                  // STT already running; visualizer falls back quietly if hardware meter fails
+                });
+            }
+            return;
+          }
+        } catch (err: any) {
+          continuousWantedRef.current = false;
+          setAudioError(err?.message || 'Unable to start voice recognition.');
+          stopCaptureHardware(false);
+          return;
+        }
+      }
+
+      try {
+        const handle = await startMicStream(preferredInput, (lvl) => setMicLevel(lvl), inputs);
+        if (unmountedRef.current || listenSessionEpoch !== listenEpochRef.current) {
+          handle.stop();
+          return;
+        }
+        micStreamHandleRef.current = handle;
+        setIsListening(true);
+      } catch (err: any) {
+        continuousWantedRef.current = false;
+        setAudioError(err?.message || 'Microphone access denied or hardware unavailable.');
+      }
+    },
+    [resolvedSttEngine, stopCaptureHardware]
+  );
+
+  startListeningRef.current = startListeningSession;
+
   const handleToggleMic = async () => {
     setAudioError(null);
-    if (isListening) {
-      recognitionRef.current?.stop?.();
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-      mediaStreamRef.current = null;
-      setIsListening(false);
+    if (isListening || continuousWantedRef.current) {
+      stopCaptureHardware(false);
       return;
     }
 
-    const SpeechRec =
-      typeof window !== 'undefined'
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        : null;
-
-    if (SpeechRec) {
-      try {
-        const recognition = new SpeechRec();
-        recognition.continuous = false;
-        recognition.interimResults = false;
-        recognition.lang = 'en-US';
-        recognition.onresult = (event: any) => {
-          const transcript = event?.results?.[0]?.[0]?.transcript;
-          if (transcript) {
-            setPromptInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-          }
-          setIsListening(false);
-        };
-        recognition.onerror = (ev: any) => {
-          setAudioError(`Microphone recognition error: ${ev?.error || 'permission denied'}`);
-          setIsListening(false);
-        };
-        recognition.onend = () => setIsListening(false);
-        recognitionRef.current = recognition;
-        recognition.start();
-        setIsListening(true);
-        return;
-      } catch (err: any) {
-        setAudioError(err?.message || 'Unable to start voice recognition.');
-        return;
-      }
+    // Barge-in if Partner was speaking when user taps mic
+    if (speechQueueRef.current?.isSpeaking()) {
+      speechQueueRef.current.cancelAll();
+      setIsSpeaking(false);
     }
 
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        setIsListening(true);
-      } catch (err: any) {
-        setAudioError(err?.message || 'Microphone access denied or hardware unavailable.');
-      }
-    } else {
-      setAudioError('Audio capture API is unavailable in this environment.');
-    }
+    continuousWantedRef.current = voiceModeRef.current === 'guidance';
+    await startListeningSession(false);
   };
 
-  const handleOpenAudioDevices = async () => {
-    setShowAudioMenu((prev) => !prev);
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        setAudioDevices(devices.filter((d) => d.kind === 'audioinput'));
-      } catch {
-        setAudioDevices([]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (voiceModeRef.current !== 'push-to-talk' || event.repeat || pttActiveRef.current) {
+        return;
       }
+      if (!matchesPushToTalkShortcut(event, shortcutRef.current)) {
+        return;
+      }
+
+      event.preventDefault();
+      if (speechQueueRef.current?.isSpeaking()) {
+        speechQueueRef.current.cancelAll();
+        setIsSpeaking(false);
+      }
+      pttActiveRef.current = true;
+      pttPendingFlushRef.current = false;
+      pttBufferRef.current = '';
+      continuousWantedRef.current = false;
+      void startListeningRef.current(false);
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!pttActiveRef.current) return;
+      if (!matchesPushToTalkRelease(event, shortcutRef.current)) return;
+
+      pttActiveRef.current = false;
+      const buffered = pttBufferRef.current.trim();
+      if (buffered) {
+        pttBufferRef.current = '';
+        pttPendingFlushRef.current = false;
+        stopCaptureHardware(false);
+        void submitPromptRef.current(buffered);
+      } else {
+        pttPendingFlushRef.current = true;
+        stopCaptureHardware(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [stopCaptureHardware]);
+
+  const handleOpenAudioDevices = async () => {
+    const opening = !showAudioMenu;
+    setShowAudioMenu(opening);
+    if (opening) {
+      const { inputs, outputs } = await enumerateAudioDevices();
+      setAudioDevices(inputs);
+      setAudioOutputs(outputs);
     }
   };
 
@@ -985,13 +1302,85 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           </div>
         </form>
 
+        {/* Live Mic Meter / Telemetry / Barge-In Row */}
+        {(isListening || isSpeaking || interimTranscript || lastHeardTranscript) && (
+          <div className="flex flex-col gap-1 px-2.5 py-1.5 rounded-lg bg-app-editor border border-app-border text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {isListening && (
+                  <div
+                    role="meter"
+                    aria-label="Microphone level meter"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(micLevel * 100)}
+                    className="flex items-end gap-0.5 h-3.5 shrink-0"
+                  >
+                    {[0.15, 0.35, 0.55, 0.75, 0.9].map((threshold, idx) => {
+                      const active = micLevel >= threshold || (idx === 0 && isListening);
+                      return (
+                        <span
+                          key={threshold}
+                          className={`w-1 rounded-sm transition-all ${
+                            active ? 'bg-emerald-400' : 'bg-app-border'
+                          }`}
+                          style={{ height: `${6 + idx * 2}px` }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+                <span className="truncate text-text-secondary">
+                  {interimTranscript
+                    ? `“${interimTranscript}”`
+                    : isSpeaking
+                    ? 'Partner speaking...'
+                    : sttDetail
+                    ? `${sttDetail} (${Math.round(micLevel * 100)}%)`
+                    : voiceMode === 'guidance'
+                    ? `Listening (${Math.round(micLevel * 100)}%)`
+                    : `Push-to-talk (${Math.round(micLevel * 100)}%)`}
+                </span>
+              </div>
+
+              {isSpeaking && (
+                <button
+                  type="button"
+                  onClick={handleStopSpeaking}
+                  aria-label="Stop speaking"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 font-medium shrink-0 cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <span>Stop speaking</span>
+                </button>
+              )}
+            </div>
+
+            {lastHeardTranscript && (
+              <div className="truncate text-[10px] text-[#598cf2]">
+                Heard: “{lastHeardTranscript}”
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Voice Partner Selector + Mic + Audio Settings Row */}
         <div className="flex items-center gap-2 relative">
           <div className="relative flex-1">
             <select
               aria-label="Voice Partner mode"
               value={voiceMode}
-              onChange={(e) => setVoiceMode(e.target.value as any)}
+              onChange={(e) => {
+                const nextMode = e.target.value as 'guidance' | 'push-to-talk' | 'text-only';
+                setVoiceMode(nextMode);
+                if (nextMode === 'text-only') {
+                  stopCaptureHardware(false);
+                  handleStopSpeaking();
+                  onUpdateAudioPreferences?.({ voiceGuidanceEnabled: false });
+                } else {
+                  onUpdateAudioPreferences?.({ voiceGuidanceEnabled: true });
+                }
+              }}
               className="w-full pl-3 pr-8 py-2 rounded-xl bg-app-editor border border-app-border text-xs font-medium text-text-primary appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
             >
               <option value="guidance">Voice Partner · Guidance</option>
@@ -1026,24 +1415,103 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           </button>
 
           {showAudioMenu && (
-            <div className="absolute right-0 bottom-11 w-64 rounded-xl bg-app-surface border border-app-border shadow-2xl p-3 z-40 text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-text-primary">
-                <Volume2 className="w-3.5 h-3.5 text-[#598cf2]" />
-                <span>Audio Input Devices</span>
+            <div className="absolute right-0 bottom-11 w-72 rounded-xl bg-app-surface border border-app-border shadow-2xl p-3 z-40 text-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-semibold text-text-primary">
+                  <Volume2 className="w-3.5 h-3.5 text-[#598cf2]" />
+                  <span>Audio Devices</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAudioMenu(false)}
+                  aria-label="Close audio devices menu"
+                  className="text-text-muted hover:text-text-primary cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              {audioDevices.length === 0 ? (
-                <p className="text-text-muted">
-                  Default system microphone (grant browser/OS audio permission to list devices).
-                </p>
-              ) : (
-                <ul className="space-y-1 text-text-secondary">
-                  {audioDevices.map((d, i) => (
-                    <li key={d.deviceId || i} className="truncate font-mono text-[11px]">
-                      · {d.label || `Microphone ${i + 1}`}
-                    </li>
-                  ))}
-                </ul>
-              )}
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                  Input Microphone
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalInputDevice('System microphone');
+                    onUpdateAudioPreferences?.({ audioInputDevice: 'System microphone' });
+                  }}
+                  className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
+                    localInputDevice === 'System microphone'
+                      ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
+                      : 'text-text-secondary hover:bg-app-elevated'
+                  }`}
+                >
+                  System microphone (default)
+                </button>
+                {audioDevices.map((d, i) => {
+                  const label = d.label || `Microphone ${i + 1}`;
+                  const active = localInputDevice === label || localInputDevice === d.deviceId;
+                  return (
+                    <button
+                      key={d.deviceId || `in-${i}`}
+                      type="button"
+                      onClick={() => {
+                        setLocalInputDevice(label);
+                        onUpdateAudioPreferences?.({ audioInputDevice: label });
+                      }}
+                      className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
+                        active
+                          ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
+                          : 'text-text-secondary hover:bg-app-elevated'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1 pt-1 border-t border-app-border">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                  Output Speaker
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalOutputDevice('System speakers');
+                    onUpdateAudioPreferences?.({ audioOutputDevice: 'System speakers' });
+                  }}
+                  className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
+                    localOutputDevice === 'System speakers'
+                      ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
+                      : 'text-text-secondary hover:bg-app-elevated'
+                  }`}
+                >
+                  System speakers (default)
+                </button>
+                {audioOutputs.map((d, i) => {
+                  const label = d.label || `Speaker ${i + 1}`;
+                  const active = localOutputDevice === label || localOutputDevice === d.deviceId;
+                  return (
+                    <button
+                      key={d.deviceId || `out-${i}`}
+                      type="button"
+                      onClick={() => {
+                        setLocalOutputDevice(label);
+                        onUpdateAudioPreferences?.({ audioOutputDevice: label });
+                      }}
+                      className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
+                        active
+                          ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
+                          : 'text-text-secondary hover:bg-app-elevated'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -1053,7 +1521,11 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           {llmConfig ? (
             <span className="truncate">
               {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
-              {voiceMode === 'text-only' ? 'Text mode' : 'Voice guidance'}
+              {voiceMode === 'text-only'
+                ? 'Text mode'
+                : voicePackReady || resolvedTtsEngine.id === 'kokoro-local'
+                ? 'Neural Voice (Kokoro + Whisper)'
+                : 'Voice guidance'}
             </span>
           ) : (
             <button

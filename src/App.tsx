@@ -15,6 +15,7 @@ import type {
   AppPreferencesRecord,
   ContributionProfileRecord,
   ProjectRecord,
+  VoicePackStatus,
 } from "./features/backend/types";
 
 type AppViewMode = "wizard" | "launcher" | "workspace";
@@ -27,6 +28,7 @@ export function App() {
   const [connectedGitAccount, setConnectedGitAccount] = useState<GitAccountProfile | null>(null);
   const [activeLlmConfig, setActiveLlmConfig] = useState<VerifiedLlmConfig | null>(null);
   const [preferences, setPreferences] = useState<AppPreferencesRecord>(DEFAULT_APP_PREFERENCES);
+  const [voicePackStatus, setVoicePackStatus] = useState<VoicePackStatus | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("llm");
   const [openAiPanelSeq, setOpenAiPanelSeq] = useState(0);
@@ -54,15 +56,19 @@ export function App() {
 
     void (async () => {
       try {
-        const [projects, gitAccounts, llmProviders, savedPreferences] = await Promise.all([
+        const [projects, gitAccounts, llmProviders, savedPreferences, savedVoicePack] = await Promise.all([
           backendApi.listRecentProjects(),
           backendApi.listGitAccounts(),
           backendApi.listLlmProviders(),
           backendApi.getAppPreferences().catch(() => null),
+          backendApi.getVoicePackStatus().catch(() => null),
         ]);
 
         if (savedPreferences) {
           setPreferences(savedPreferences);
+        }
+        if (savedVoicePack) {
+          setVoicePackStatus(savedVoicePack);
         }
 
         if (gitAccounts.length > 0) {
@@ -209,6 +215,16 @@ export function App() {
     setIsSettingsOpen(true);
   };
 
+  const handleUpdatePreferences = (patch: Partial<AppPreferencesRecord>) => {
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      if (isTauriRuntime()) {
+        void backendApi.saveAppPreferences(next).catch(() => {});
+      }
+      return next;
+    });
+  };
+
   const settingsBackLabel =
     viewMode === "workspace"
       ? "Back to workspace"
@@ -234,6 +250,7 @@ export function App() {
       onLlmConfigUpdated={(config) => setActiveLlmConfig(config)}
       onGitAccountUpdated={(account) => setConnectedGitAccount(account)}
       onPreferencesUpdated={(nextPrefs) => setPreferences(nextPrefs)}
+      onVoicePackStatusChange={setVoicePackStatus}
       onLocalHistoryCleared={() =>
         setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: 0 } : prev))
       }
@@ -273,6 +290,8 @@ export function App() {
           initialTab={activeTab}
           llmConfig={activeLlmConfig}
           preferences={preferences}
+          onUpdatePreferences={handleUpdatePreferences}
+          voicePackReady={voicePackStatus?.status === "ready"}
           openAiPanelSeq={openAiPanelSeq}
           onOpenProject={() => setViewMode("launcher")}
           onOpenSettings={() => openSettings("llm")}

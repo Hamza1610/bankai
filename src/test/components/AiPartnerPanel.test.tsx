@@ -1,9 +1,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import http from 'http';
 import { Workspace, WorkspaceService } from '@/components/workspace/Workspace';
-import type { AiPartnerService } from '@/components/workspace/AiPartnerPanel';
+import { AiPartnerPanel, AiPartnerService } from '@/components/workspace/AiPartnerPanel';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
+import type { SttEngine, SttListenOptions, TtsEngine, TtsSpeakOptions } from '@/features/voice/audioPipeline';
 import type {
   ChatMessageRecord,
   ChatSessionRecord,
@@ -263,6 +264,254 @@ describe('AiPartnerPanel & Real-Time Editor Synchronization (Phase 4)', () => {
       fireEvent.click(screen.getByRole('button', { name: /New chat/i }));
       await waitFor(() => {
         expect(screen.getByText('New walkthrough')).toBeInTheDocument();
+      });
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Push-to-Talk (Stage 5.4a)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function createMinimalAiService(): AiPartnerService {
+    const sessionsStore: ChatSessionRecord[] = [];
+    const messagesStore: ChatMessageRecord[] = [];
+    return {
+      listChatSessions: vi.fn().mockImplementation(async () => sessionsStore),
+      createChatSession: vi.fn().mockImplementation(async (projectId, title, mode) => {
+        const s: ChatSessionRecord = {
+          id: `sess-${sessionsStore.length + 1}`,
+          projectId,
+          title,
+          mode,
+          linkedFile: null,
+          linkedStartLine: null,
+          linkedEndLine: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        sessionsStore.unshift(s);
+        return s;
+      }),
+      listChatMessages: vi.fn().mockImplementation(async (sid) =>
+        messagesStore.filter((m) => m.sessionId === sid)
+      ),
+      appendChatMessage: vi.fn().mockImplementation(
+        async (sessionId, role, personaMode, modelUsed, content, actionsJson, contexts) => {
+          const msg: ChatMessageRecord = {
+            id: `msg-${messagesStore.length + 1}`,
+            sessionId,
+            role,
+            personaMode,
+            modelUsed,
+            content,
+            actionsJson,
+            contexts,
+            createdAt: Date.now(),
+          };
+          messagesStore.push(msg);
+          return msg;
+        }
+      ),
+      queryIndexedSymbols: vi.fn().mockResolvedValue([]),
+      getSymbolReferences: vi.fn().mockResolvedValue([]),
+      getGitDiff: vi.fn().mockResolvedValue(''),
+    };
+  }
+
+  it('routes deviceId, displays level meter, auto-sends speech, guards echo during TTS, supports barge-in, and re-arms continuous listening', async () => {
+    const server = await startMockLlmEndpoint(() => 'Here is the fee calculation explanation.');
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] });
+    vi.stubGlobal('navigator', {
+      ...globalThis.navigator,
+      mediaDevices: {
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: 'audioinput', deviceId: 'usb-mic-1', label: 'Studio USB Mic' },
+          { kind: 'audiooutput', deviceId: 'desk-spk-2', label: 'Desk Headphones' },
+        ]),
+        getUserMedia,
+      },
+    });
+
+    let activeSttOptions: SttListenOptions | null = null;
+    const sttStartSpy = vi.fn().mockImplementation((opts: SttListenOptions) => {
+      activeSttOptions = opts;
+      return true;
+    });
+    const sttStopSpy = vi.fn().mockImplementation(() => {
+      activeSttOptions?.onEnd?.();
+    });
+    const mockStt: SttEngine = {
+      id: 'browser-speech',
+      label: 'Mock STT',
+      isAvailable: () => true,
+      start: sttStartSpy,
+      stop: sttStopSpy,
+    };
+
+    let activeTtsOptions: TtsSpeakOptions | null = null;
+    const ttsSpeakSpy = vi.fn().mockImplementation((_text: string, opts?: TtsSpeakOptions) => {
+      activeTtsOptions = opts ?? null;
+    });
+    const ttsStopSpy = vi.fn();
+    const mockTts: TtsEngine = {
+      id: 'browser-speech',
+      label: 'Mock TTS',
+      isAvailable: () => true,
+      speak: ttsSpeakSpy,
+      stop: ttsStopSpy,
+    };
+
+    const onUpdateAudio = vi.fn();
+    const llmConfig: VerifiedLlmConfig = {
+      provider: 'custom',
+      endpointUrl: server.url,
+      apiKey: 'local-key',
+      selectedModel: 'deepseek-r1',
+      explanationModel: 'deepseek-r1',
+      voicePartnerMode: 'Speech bridge',
+      voiceSupported: true,
+    };
+
+    try {
+      render(
+        <AiPartnerPanel
+          project={makeProject()}
+          profile={makeStrictProfile()}
+          llmConfig={llmConfig}
+          fileTree={sampleTree}
+          openTabs={[]}
+          activeFile={null}
+          highlightRange={null}
+          audioPreferences={{
+            voiceGuidanceEnabled: true,
+            micOffByDefault: true,
+            audioInputDevice: 'System microphone',
+            audioOutputDevice: 'System speakers',
+            pushToTalkShortcut: 'Alt + M',
+          }}
+          onUpdateAudioPreferences={onUpdateAudio}
+          ttsEngine={mockTts}
+          sttEngine={mockStt}
+          onOpenAndHighlight={() => {}}
+          onOpenSettings={() => {}}
+          onCollapsePanel={() => {}}
+          service={createMinimalAiService()}
+        />
+      );
+
+      // Select input & output devices in audio popover
+      fireEvent.click(screen.getByRole('button', { name: 'Audio settings' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Studio USB Mic' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Desk Headphones' }));
+      expect(onUpdateAudio).toHaveBeenCalledWith({ audioInputDevice: 'Studio USB Mic' });
+      expect(onUpdateAudio).toHaveBeenCalledWith({ audioOutputDevice: 'Desk Headphones' });
+
+      // Start hands-free continuous mic -> routes exact deviceId + renders RMS meter
+      fireEvent.click(screen.getByRole('button', { name: 'Start microphone' }));
+      await waitFor(() => {
+        expect(sttStartSpy).toHaveBeenCalledTimes(1);
+        expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'usb-mic-1' } } });
+      });
+      expect(screen.getByRole('meter', { name: 'Microphone level meter' })).toBeInTheDocument();
+
+      // Emit finalized user speech -> auto-sends turn to live LLM, pauses mic for echo guard, and speaks reply to chosen speaker
+      activeSttOptions!.onFinal!('Explain fee logic');
+
+      await waitFor(() => {
+        expect(screen.getByText('Here is the fee calculation explanation.')).toBeInTheDocument();
+        expect(ttsSpeakSpy).toHaveBeenCalledWith(
+          'Here is the fee calculation explanation.',
+          expect.objectContaining({ outputDeviceId: 'Desk Headphones' })
+        );
+      });
+      expect(sttStopSpy).toHaveBeenCalled();
+
+      // Finish TTS playback -> continuous loop re-arms STT automatically
+      activeTtsOptions!.onEnd!();
+      await waitFor(() => {
+        expect(sttStartSpy).toHaveBeenCalledTimes(2);
+      });
+
+      // Trigger another reply so Stop speaking barge-in button can cancel playback immediately
+      activeSttOptions!.onFinal!('Tell me more');
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Stop speaking' })).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Stop speaking' }));
+      expect(ttsStopSpy).toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('captures and dispatches prompt via Push-to-Talk keydown/keyup shortcut', async () => {
+    const server = await startMockLlmEndpoint(() => 'Push-to-talk response confirmed.');
+    let activeSttOptions: SttListenOptions | null = null;
+    const sttStartSpy = vi.fn().mockImplementation((opts: SttListenOptions) => {
+      activeSttOptions = opts;
+      return true;
+    });
+    const sttStopSpy = vi.fn().mockImplementation(() => {
+      activeSttOptions?.onEnd?.();
+    });
+    const mockStt: SttEngine = {
+      id: 'browser-speech',
+      label: 'Mock STT',
+      isAvailable: () => true,
+      start: sttStartSpy,
+      stop: sttStopSpy,
+    };
+
+    try {
+      render(
+        <AiPartnerPanel
+          project={makeProject()}
+          profile={makeStrictProfile()}
+          llmConfig={{
+            provider: 'custom',
+            endpointUrl: server.url,
+            apiKey: 'local-key',
+            selectedModel: 'deepseek-r1',
+            explanationModel: 'deepseek-r1',
+            voicePartnerMode: 'Speech bridge',
+            voiceSupported: true,
+          }}
+          fileTree={sampleTree}
+          openTabs={[]}
+          activeFile={null}
+          highlightRange={null}
+          audioPreferences={{
+            voiceGuidanceEnabled: true,
+            pushToTalkShortcut: 'Alt + M',
+          }}
+          sttEngine={mockStt}
+          onOpenAndHighlight={() => {}}
+          onOpenSettings={() => {}}
+          onCollapsePanel={() => {}}
+          service={createMinimalAiService()}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText('Voice Partner mode'), {
+        target: { value: 'push-to-talk' },
+      });
+
+      fireEvent.keyDown(window, { key: 'm', code: 'KeyM', altKey: true });
+      await waitFor(() => expect(sttStartSpy).toHaveBeenCalledTimes(1));
+
+      // Repeat keydown while holding must not re-trigger
+      fireEvent.keyDown(window, { key: 'm', code: 'KeyM', altKey: true, repeat: true });
+      expect(sttStartSpy).toHaveBeenCalledTimes(1);
+
+      activeSttOptions!.onFinal!('Summarize relay validation');
+      fireEvent.keyUp(window, { key: 'm', code: 'KeyM', altKey: true });
+
+      await waitFor(() => {
+        expect(screen.getByText('Push-to-talk response confirmed.')).toBeInTheDocument();
       });
     } finally {
       await server.close();

@@ -76,6 +76,8 @@ export interface WorkspaceProps {
   initialTab?: ActivityTab;
   llmConfig: VerifiedLlmConfig | null;
   preferences?: AppPreferencesRecord;
+  onUpdatePreferences?: (patch: Partial<AppPreferencesRecord>) => void;
+  voicePackReady?: boolean;
   openAiPanelSeq?: number;
   onOpenProject: () => void;
   onOpenSettings: () => void;
@@ -95,6 +97,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   initialTab = 'explorer',
   llmConfig,
   preferences,
+  onUpdatePreferences,
+  voicePackReady = false,
   openAiPanelSeq = 0,
   onOpenProject,
   onOpenSettings,
@@ -856,6 +860,20 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 activeFile={activeEditorTab}
                 highlightRange={highlightRange}
                 initialPartnerMode={preferences?.partnerDefaultMode ?? 'teach'}
+                audioPreferences={
+                  preferences
+                    ? {
+                        voiceGuidanceEnabled: preferences.voiceGuidanceEnabled,
+                        micOffByDefault: preferences.micOffByDefault,
+                        audioInputDevice: preferences.audioInputDevice,
+                        audioOutputDevice: preferences.audioOutputDevice,
+                        pushToTalkShortcut: preferences.pushToTalkShortcut,
+                      }
+                    : undefined
+                }
+                onUpdateAudioPreferences={onUpdatePreferences}
+                voicePackReady={voicePackReady}
+                voiceGreetingSeq={openAiPanelSeq}
                 pendingContextRequest={pendingContextRequest}
                 onOpenAndHighlight={(rel, start, end) => void handleOpenFile(rel, start, end)}
                 onOpenSettings={onOpenSettings}

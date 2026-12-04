@@ -17,6 +17,8 @@ import type {
   HostVerificationResult,
   LlmProviderRecord,
   LocalDataStatsRecord,
+  VoicePackProgressEvent,
+  VoicePackStatus,
 } from '@/features/backend/types';
 
 function createMemorySettingsService(initial?: {
@@ -528,6 +530,194 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
 
     await waitFor(() => {
       expect(calls.clearedHistory).toBe(1);
+    });
+  });
+
+  it('enumerates and saves both audioinput and audiooutput devices in Voice Partner settings (Stage 5.4a)', async () => {
+    const fakeDevices = [
+      { kind: 'audioinput', deviceId: 'mic-1', label: 'Shure MV7' },
+      { kind: 'audiooutput', deviceId: 'spk-1', label: 'AirPods Pro' },
+    ] as MediaDeviceInfo[];
+    vi.stubGlobal('navigator', {
+      ...globalThis.navigator,
+      mediaDevices: {
+        enumerateDevices: vi.fn().mockResolvedValue(fakeDevices),
+      },
+    });
+
+    try {
+      const { service, calls } = createMemorySettingsService();
+      render(<SettingsHarness initialTab="voice" service={service} />);
+
+      const audioCard = screen
+        .getByRole('heading', { name: 'Audio devices' })
+        .closest('div')?.parentElement as HTMLElement;
+      fireEvent.click(within(audioCard).getByRole('button', { name: 'Configure' }));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Audio devices' });
+      expect(within(dialog).getByText(/Input device \(Microphone\)/i)).toBeInTheDocument();
+      expect(within(dialog).getByText(/Output device \(Speaker \/ Headphones\)/i)).toBeInTheDocument();
+
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Shure MV7' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'AirPods Pro' }));
+
+      await waitFor(() => {
+        expect(calls.savePrefs.some((p) => p.audioInputDevice === 'Shure MV7')).toBe(true);
+        expect(calls.savePrefs.some((p) => p.audioOutputDevice === 'AirPods Pro')).toBe(true);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('manages Local Neural Voice Pack download, progress display, and removal in Voice Partner settings (Stage 5.4b)', async () => {
+    let vpStatus: VoicePackStatus = {
+      status: 'missing',
+      rootDir: '/home/user/.local/share/bankai/models/voice',
+      totalBytes: 0,
+      downloadedFiles: 0,
+      requiredFiles: 14,
+      missingFiles: ['kokoro/onnx/model_quantized.onnx'],
+      errorMessage: null,
+    };
+    let progressCb: ((ev: VoicePackProgressEvent) => void) | null = null;
+    const onVoicePackStatusChange = vi.fn();
+
+    const { service } = createMemorySettingsService();
+    const extendedService: SettingsService = {
+      ...service,
+      getVoicePackStatus: vi.fn().mockImplementation(async () => vpStatus),
+      onVoicePackProgress: vi.fn().mockImplementation(async (cb) => {
+        progressCb = cb;
+        return () => {
+          progressCb = null;
+        };
+      }),
+      downloadVoicePack: vi.fn().mockImplementation(async () => {
+        progressCb?.({
+          currentFile: 'kokoro/onnx/model_quantized.onnx',
+          filesCompleted: 4,
+          totalFiles: 14,
+          bytesDownloaded: 88_000_000,
+          totalBytes: 180_000_000,
+          status: 'downloading',
+        });
+        vpStatus = {
+          status: 'ready',
+          rootDir: vpStatus.rootDir,
+          totalBytes: 180 * 1024 * 1024,
+          downloadedFiles: 14,
+          requiredFiles: 14,
+          missingFiles: [],
+          errorMessage: null,
+        };
+        return vpStatus;
+      }),
+      deleteVoicePack: vi.fn().mockImplementation(async () => {
+        vpStatus = {
+          status: 'missing',
+          rootDir: vpStatus.rootDir,
+          totalBytes: 0,
+          downloadedFiles: 0,
+          requiredFiles: 14,
+          missingFiles: ['kokoro/onnx/model_quantized.onnx'],
+          errorMessage: null,
+        };
+      }),
+    };
+
+    render(
+      <SettingsPage
+        initialTab="voice"
+        activeLlmConfig={null}
+        connectedGitAccount={null}
+        preferences={DEFAULT_APP_PREFERENCES}
+        onBack={() => {}}
+        onTryVoicePartner={() => {}}
+        onLlmConfigUpdated={() => {}}
+        onGitAccountUpdated={() => {}}
+        onPreferencesUpdated={() => {}}
+        onVoicePackStatusChange={onVoicePackStatusChange}
+        service={extendedService}
+      />
+    );
+
+    expect(
+      await screen.findByText(/Not downloaded \(using browser speech fallback\)/i)
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download Voice Pack' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ready \(Kokoro-82M \+ Whisper · 180\.0 MB\)/i)).toBeInTheDocument();
+    });
+    expect(onVoicePackStatusChange).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'ready', downloadedFiles: 14 })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove pack' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Not downloaded \(using browser speech fallback\)/i)
+      ).toBeInTheDocument();
+    });
+
+    // Verifies Settings diagnostic mic button reports missing capture cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Test Microphone' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Audio capture API is unavailable/i);
+  });
+
+  it('switches the Active default LLM provider with one click when multiple providers exist', async () => {
+    const { service } = createMemorySettingsService({
+      llms: [
+        {
+          id: 'llm-openai',
+          provider: 'openai',
+          endpointUrl: 'https://api.openai.com/v1',
+          selectedModel: 'gpt-4o',
+          explanationModel: 'gpt-4o',
+          voicePartnerMode: 'Speech bridge',
+          voiceSupported: false,
+          secretRef: null,
+          isDefault: true,
+          lastVerifiedAt: Date.now() - 1000,
+        },
+        {
+          id: 'llm-ollama',
+          provider: 'ollama',
+          endpointUrl: 'http://localhost:11434',
+          selectedModel: 'qwen2.5-coder:7b',
+          explanationModel: 'qwen2.5-coder:7b',
+          voicePartnerMode: 'Local Whisper / Piper',
+          voiceSupported: false,
+          secretRef: null,
+          isDefault: false,
+          lastVerifiedAt: Date.now(),
+        },
+      ],
+    });
+
+    render(
+      <SettingsHarness
+        initialTab="llm"
+        service={service}
+        initialLlm={{
+          provider: 'openai',
+          endpointUrl: 'https://api.openai.com/v1',
+          apiKey: 'dummy',
+          selectedModel: 'gpt-4o',
+          explanationModel: 'gpt-4o',
+          voicePartnerMode: 'Speech bridge',
+          voiceSupported: false,
+        }}
+      />
+    );
+
+    const activateBtn = await screen.findByRole('button', { name: 'Set Active' });
+    fireEvent.click(activateBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Active LLM switched to ollama \(qwen2\.5-coder:7b\)/i)).toBeInTheDocument();
     });
   });
 });
