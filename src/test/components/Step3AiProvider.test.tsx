@@ -55,11 +55,14 @@ describe('Step3AiProvider Component (Real Integration Tests)', () => {
     expect(screen.getAllByText('Pending model fetch')).toHaveLength(2);
   });
 
-  it('switches across OpenAI, Ollama, and Custom endpoint inputs', () => {
+  it('switches across OpenAI, Gemini, Ollama, and Custom endpoint inputs', () => {
     render(<Step3AiProvider onNext={() => {}} onBack={() => {}} />);
 
     fireEvent.click(screen.getByText('OpenAI'));
     expect(screen.getByPlaceholderText(/sk-proj/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Google (Gemini)'));
+    expect(screen.getByPlaceholderText(/AIza\.\.\./i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Local (Ollama)'));
     expect(screen.getByText('ENDPOINT URL')).toBeInTheDocument();
