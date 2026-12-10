@@ -272,6 +272,7 @@ export async function startMicStream(
 export function sanitizeSpeechText(rawText: string): string {
   return rawText
     .replace(/<bankai_action>[\s\S]*?<\/bankai_action>/gi, ' ')
+    .replace(/<bankai_tool>[\s\S]*?<\/bankai_tool>/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' code snippet ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
