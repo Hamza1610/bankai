@@ -40,11 +40,7 @@ import {
   takeUnspokenSpeech,
   TtsEngine,
 } from '@/features/voice/audioPipeline';
-import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
-import {
-  isKokoroModelReady,
-  subscribeNeuralModelReadiness,
-} from '@/features/voice/neuralWorkerClient';
+import { createPiperTtsEngine } from '@/features/voice/piperTts';
 import { createWhisperSttEngine } from '@/features/voice/whisperStt';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
@@ -231,26 +227,14 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
 
   const voicePackReadyRef = useRef(voicePackReady);
   voicePackReadyRef.current = voicePackReady;
-  const [kokoroReady, setKokoroReady] = useState<boolean>(() => isKokoroModelReady());
-
-  useEffect(() => {
-    setKokoroReady(isKokoroModelReady());
-    return subscribeNeuralModelReadiness((state) => {
-      setKokoroReady(state.kokoroReady);
-    });
-  }, []);
 
   const resolvedTtsEngine = useMemo(() => {
     if (customTtsEngine) return customTtsEngine;
-    const browserFallback = createBrowserSpeechTts();
     if (voicePackReady) {
-      if (!isTauriRuntime() || kokoroReady || !browserFallback.isAvailable()) {
-        return createKokoroTtsEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
-      }
-      return browserFallback;
+      return createPiperTtsEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
     }
-    return browserFallback;
-  }, [customTtsEngine, voicePackReady, kokoroReady]);
+    return createBrowserSpeechTts();
+  }, [customTtsEngine, voicePackReady]);
 
   const resolvedSttEngine = useMemo(() => {
     if (customSttEngine) return customSttEngine;
@@ -1224,9 +1208,9 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
         {chatError && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-start gap-2 text-rose-300 text-xs"
+            className="p-3 rounded-xl bg-[var(--alert-error-bg)] border border-[var(--alert-error-border)] flex items-start gap-2 text-[var(--alert-error-text)] text-xs"
           >
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 mt-0.5" />
             <div className="space-y-1">
               <p>{chatError}</p>
               {!llmConfig && (
@@ -1622,8 +1606,8 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
               {voiceMode === 'text-only'
                 ? 'Text mode'
-                : voicePackReady || resolvedTtsEngine.id === 'kokoro-local'
-                ? 'Neural Voice (Kokoro + Whisper)'
+                : voicePackReady || resolvedTtsEngine.id === 'piper-local'
+                ? 'Neural Voice (Piper + Whisper)'
                 : 'Voice guidance'}
             </span>
           ) : (
