@@ -50,6 +50,11 @@ const PROVIDERS: ProviderMeta[] = [
     subtitle: 'Cloud API · GPT models',
   },
   {
+    id: 'gemini',
+    name: 'Google (Gemini)',
+    subtitle: 'Cloud API · Gemini models',
+  },
+  {
     id: 'ollama',
     name: 'Local (Ollama)',
     subtitle: 'localhost:11434 · /api/tags',
@@ -72,6 +77,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
   const [keys, setKeys] = useState<{ [key in LlmProviderType]: string }>({
     anthropic: '',
     openai: '',
+    gemini: '',
     ollama: 'http://localhost:11434',
     custom: 'http://localhost:8000/v1',
   });
@@ -298,6 +304,8 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
                           ? 'sk-ant-api03-...'
                           : selectedProvider === 'openai'
                           ? 'sk-proj-...'
+                          : selectedProvider === 'gemini'
+                          ? 'AIza...'
                           : activeProvider.defaultEndpoint || 'https://...'
                       }
                       className="w-full pl-4 pr-12 py-3 rounded-xl bg-app-editor border border-app-border text-text-primary text-base font-mono focus:outline-none focus:border-[#598cf2]"
@@ -392,8 +400,8 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
 
                 {/* Status Notice on failure */}
                 {testStatus.tested && !testStatus.success && testStatus.errorMessage && (
-                  <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-3 text-rose-300 text-sm">
-                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <div className="p-3 rounded-xl bg-[var(--alert-error-bg)] border border-[var(--alert-error-border)] flex items-center gap-3 text-[var(--alert-error-text)] text-sm">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
                     <span>{testStatus.errorMessage}</span>
                   </div>
                 )}
