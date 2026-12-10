@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ShieldCheck, X } from 'lucide-react';
 import { TopMenuBar, TopMenuActionId } from '@/components/common/TopMenuBar';
 import { ActivityBar, ActivityTab } from '@/components/common/ActivityBar';
@@ -27,7 +27,7 @@ import { PrimarySidebar } from './PrimarySidebar';
 import { CodeEditor } from './CodeEditor';
 import { TerminalPanel, BottomPanelTab } from './TerminalPanel';
 import { QuickOpenModal, QuickOpenMode } from './QuickOpenModal';
-import { AiPartnerPanel, AiPartnerService } from './AiPartnerPanel';
+import { AiPartnerPanel, AiPartnerService, defaultAiPartnerService } from './AiPartnerPanel';
 
 export interface WorkspaceService {
   readProjectTree: (localPath: string) => Promise<FileTreeNode[]>;
@@ -136,6 +136,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [bottomMaximized, setBottomMaximized] = useState(false);
   const [editorTermCount, setEditorTermCount] = useState(1);
+
+  const resolvedAiPartnerService = useMemo<AiPartnerService>(
+    () => ({
+      ...(aiPartnerService ?? defaultAiPartnerService),
+      readWorkspaceFile:
+        aiPartnerService?.readWorkspaceFile ??
+        ((root, rel) => service.readWorkspaceFile(root, rel)),
+      searchWorkspaceText:
+        aiPartnerService?.searchWorkspaceText ??
+        ((root, query) => service.searchWorkspaceText(root, query)),
+      gitWorkspaceStatus:
+        aiPartnerService?.gitWorkspaceStatus ??
+        ((root) => service.gitWorkspaceStatus(root)),
+    }),
+    [aiPartnerService, service]
+  );
 
   const workspaceRowRef = useRef<HTMLDivElement>(null);
   const centerColRef = useRef<HTMLDivElement>(null);
@@ -878,7 +894,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 onOpenAndHighlight={(rel, start, end) => void handleOpenFile(rel, start, end)}
                 onOpenSettings={onOpenSettings}
                 onCollapsePanel={() => setAiPanelOpen(false)}
-                service={aiPartnerService}
+                service={resolvedAiPartnerService}
               />
             )}
           </aside>
