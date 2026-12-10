@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   Loader2,
@@ -30,12 +31,11 @@ import {
   startMicStream,
   TtsEngine,
 } from '@/features/voice/audioPipeline';
-import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
+import { createPiperTtsEngine } from '@/features/voice/piperTts';
 import {
   clearVoiceTraceHistory,
   disposeNeuralVoiceWorker,
   getVoiceTraceHistory,
-  isKokoroModelReady,
   subscribeVoiceTrace,
   transcribeWithWhisperWorker,
   warmupNeuralVoiceWorker,
@@ -218,6 +218,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [llmModels, setLlmModels] = useState<LlmModelInfo[]>([]);
   const [llmSelectedModel, setLlmSelectedModel] = useState('');
   const [llmTesting, setLlmTesting] = useState(false);
+  const [llmSaving, setLlmSaving] = useState(false);
   const [llmError, setLlmError] = useState<string | null>(null);
 
   // Accounts Connect / Manage Modal state
@@ -358,43 +359,67 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   const handleSaveLlmConfig = async () => {
-    if (!editingLlm) return;
-    if (!llmSelectedModel.trim()) {
-      setLlmError('Verify connection first to select a live model from the provider.');
-      return;
+    if (!editingLlm || llmSaving) return;
+    setLlmError(null);
+    setLlmSaving(true);
+
+    try {
+      const client = getLlmProviderClient(editingLlm);
+      let modelToSave = llmSelectedModel.trim();
+      let modelsForMapping = llmModels;
+
+      // Auto-verify live models if user pasted credentials and clicked Save directly
+      if (!modelToSave) {
+        const res = await client.testConnection(llmApiKeyInput, llmEndpointInput);
+        if (!res.success) {
+          setLlmError(res.error.message);
+          return;
+        }
+        modelsForMapping = res.models;
+        modelToSave = res.defaultModel;
+        setLlmModels(res.models);
+        setLlmSelectedModel(res.defaultModel);
+      }
+
+      const mapping = client.getDefaultRoleMapping(modelToSave, modelsForMapping);
+      const secretRef = llmApiKeyInput.trim() ? `vault:llm:${editingLlm}` : null;
+
+      const record: LlmProviderRecord = {
+        id: llmRecords.find((r) => r.provider === editingLlm)?.id || '',
+        provider: editingLlm,
+        endpointUrl: llmEndpointInput.trim() || client.defaultEndpoint,
+        selectedModel: modelToSave,
+        explanationModel: mapping.explanation,
+        voicePartnerMode: mapping.voicePartner,
+        voiceSupported: mapping.voiceSupported,
+        secretRef,
+        isDefault: true,
+        lastVerifiedAt: Date.now(),
+      };
+
+      const saved = await service.saveLlmProvider(record, llmApiKeyInput.trim());
+      onLlmConfigUpdated({
+        provider: editingLlm,
+        endpointUrl: saved.endpointUrl,
+        apiKey: llmApiKeyInput.trim(),
+        selectedModel: saved.selectedModel,
+        explanationModel: saved.explanationModel,
+        voicePartnerMode: saved.voicePartnerMode,
+        voiceSupported: saved.voiceSupported,
+      });
+
+      await loadAll();
+      setEditingLlm(null);
+      setStatusMessage(`Saved ${editingLlm} (${saved.selectedModel}).`);
+    } catch (err: any) {
+      setLlmError(
+        typeof err === 'string'
+          ? err
+          : err?.message || 'Failed to save LLM provider configuration.'
+      );
+    } finally {
+      setLlmSaving(false);
     }
-
-    const client = getLlmProviderClient(editingLlm);
-    const mapping = client.getDefaultRoleMapping(llmSelectedModel, llmModels);
-    const secretRef = llmApiKeyInput.trim() ? `vault:llm:${editingLlm}` : null;
-
-    const record: LlmProviderRecord = {
-      id: llmRecords.find((r) => r.provider === editingLlm)?.id || '',
-      provider: editingLlm,
-      endpointUrl: llmEndpointInput.trim() || client.defaultEndpoint,
-      selectedModel: llmSelectedModel,
-      explanationModel: mapping.explanation,
-      voicePartnerMode: mapping.voicePartner,
-      voiceSupported: mapping.voiceSupported,
-      secretRef,
-      isDefault: true,
-      lastVerifiedAt: Date.now(),
-    };
-
-    const saved = await service.saveLlmProvider(record, llmApiKeyInput.trim());
-    onLlmConfigUpdated({
-      provider: editingLlm,
-      endpointUrl: saved.endpointUrl,
-      apiKey: llmApiKeyInput.trim(),
-      selectedModel: saved.selectedModel,
-      explanationModel: saved.explanationModel,
-      voicePartnerMode: saved.voicePartnerMode,
-      voiceSupported: saved.voiceSupported,
-    });
-
-    await loadAll();
-    setEditingLlm(null);
-    setStatusMessage(`Saved ${editingLlm} (${saved.selectedModel}).`);
   };
 
   const handleRemoveLlmProvider = async (record: LlmProviderRecord) => {
@@ -612,7 +637,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       const nextStatus = await service.downloadVoicePack();
       setVoicePackStatus(nextStatus);
       onVoicePackStatusChange?.(nextStatus);
-      setStatusMessage('Downloaded Kokoro-82M + Whisper local neural voice pack.');
+      setStatusMessage('Downloaded Piper + Whisper local neural voice pack.');
       if (nextStatus.status === 'ready') {
         void warmupNeuralVoiceWorker().catch(() => {});
       }
@@ -658,7 +683,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
     const packReady = voicePackStatus?.status === 'ready';
     const engine = packReady
-      ? createKokoroTtsEngine({ isPackReady: () => true })
+      ? createPiperTtsEngine({ isPackReady: () => true })
       : createBrowserSpeechTts();
 
     if (!engine.isAvailable()) {
@@ -675,9 +700,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setMicTestState(null);
     setVoiceTestState(
       packReady
-        ? isKokoroModelReady()
-          ? 'Synthesizing Kokoro-82M voice sample...'
-          : 'Warming up Kokoro-82M neural voice (first load takes ~2 min)...'
+        ? 'Synthesizing Piper voice sample...'
         : 'Speaking browser speech sample...'
     );
 
@@ -687,7 +710,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       onStage: (stage) => setVoiceTestState(stage),
       onStart: () => {
         setVoiceTestState(
-          packReady ? 'Playing Kokoro-82M sample...' : 'Playing browser speech sample...'
+          packReady ? 'Playing Piper sample...' : 'Playing browser speech sample...'
         );
       },
       onEnd: () => {
@@ -922,6 +945,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     [
                       { id: 'anthropic' as LlmProviderType, title: 'Anthropic (Claude)' },
                       { id: 'openai' as LlmProviderType, title: 'OpenAI' },
+                      { id: 'gemini' as LlmProviderType, title: 'Google (Gemini)' },
                       { id: 'ollama' as LlmProviderType, title: 'Local (Ollama)' },
                       { id: 'custom' as LlmProviderType, title: 'Custom endpoint' },
                     ] as const
@@ -1149,7 +1173,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <h3 className="text-base font-semibold text-text-primary">
-                          Local Neural Voice Pack (Kokoro-82M + Whisper)
+                          Local Neural Voice Pack (Piper + Whisper)
                         </h3>
                         <p className="text-xs text-text-muted mt-1">
                           Status:{' '}
@@ -1157,7 +1181,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             {voicePackDownloading
                               ? 'Downloading...'
                               : voicePackStatus?.status === 'ready'
-                              ? `Ready (Kokoro-82M + Whisper · ${(
+                              ? `Ready (Piper + Whisper · ${(
                                   voicePackStatus.totalBytes /
                                   (1024 * 1024)
                                 ).toFixed(1)} MB)`
@@ -1283,7 +1307,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     )}
 
                     {(voicePackError || voicePackStatus?.errorMessage) && (
-                      <p role="alert" className="text-xs text-rose-400">
+                      <p
+                        role="alert"
+                        className={`text-xs ${
+                          preferences.theme === 'light' ? 'text-black font-medium' : 'text-rose-300'
+                        }`}
+                      >
                         {voicePackError || voicePackStatus?.errorMessage}
                       </p>
                     )}
@@ -1663,27 +1692,53 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5">
                   Model
                 </label>
-                <select
-                  aria-label="Select verified LLM model"
-                  value={llmSelectedModel}
-                  onChange={(e) => setLlmSelectedModel(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-app-editor border border-app-border text-sm font-mono text-text-primary"
-                >
-                  {llmModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name || m.id}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    aria-label="Select verified LLM model"
+                    value={llmSelectedModel}
+                    onChange={(e) => setLlmSelectedModel(e.target.value)}
+                    style={{
+                      color: preferences.theme === 'light' ? '#111827' : '#f8f9fa',
+                      backgroundColor: preferences.theme === 'light' ? '#ffffff' : '#14171f',
+                    }}
+                    className={`w-full pl-3.5 pr-9 py-2.5 rounded-xl border border-app-border text-sm font-mono appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer ${
+                      preferences.theme === 'light'
+                        ? 'bg-white text-black'
+                        : 'bg-app-editor text-text-primary'
+                    }`}
+                  >
+                    {llmModels.map((m) => (
+                      <option
+                        key={m.id}
+                        value={m.id}
+                        style={{
+                          color: preferences.theme === 'light' ? '#111827' : '#f8f9fa',
+                          backgroundColor: preferences.theme === 'light' ? '#ffffff' : '#14171f',
+                        }}
+                      >
+                        {m.name || m.id}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-text-muted absolute right-3 top-3 pointer-events-none" />
+                </div>
               </div>
             )}
 
             {llmError && (
               <div
                 role="alert"
-                className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-2 text-rose-300 text-xs"
+                className={`p-3 rounded-xl border flex items-center gap-2 text-xs ${
+                  preferences.theme === 'light'
+                    ? 'bg-rose-50 border-rose-300 text-black'
+                    : 'bg-rose-950/40 border-rose-800/60 text-rose-200'
+                }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <AlertCircle
+                  className={`w-4 h-4 shrink-0 ${
+                    preferences.theme === 'light' ? 'text-rose-600' : 'text-rose-300'
+                  }`}
+                />
                 <span>{llmError}</span>
               </div>
             )}
@@ -1696,7 +1751,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     const rec = getLlmDisplayRecord(editingLlm);
                     if (rec) void handleRemoveLlmProvider(rec);
                   }}
-                  className="px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-950/40 cursor-pointer"
+                  className={`px-3 py-2 rounded-lg text-xs cursor-pointer ${
+                    preferences.theme === 'light'
+                      ? 'text-rose-700 hover:bg-rose-50'
+                      : 'text-rose-400 hover:bg-rose-950/40'
+                  }`}
                 >
                   Disconnect
                 </button>
@@ -1707,16 +1766,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingLlm(null)}
-                  className="px-4 py-2 rounded-lg bg-app-editor text-xs cursor-pointer"
+                  disabled={llmSaving}
+                  className="px-4 py-2 rounded-lg bg-app-editor text-xs text-text-primary cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleSaveLlmConfig()}
-                  className="px-5 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold cursor-pointer"
+                  disabled={llmSaving || llmTesting}
+                  className="px-5 py-2 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  Save
+                  {llmSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{llmSaving ? 'Saving...' : 'Save'}</span>
                 </button>
               </div>
             </div>
