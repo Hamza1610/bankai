@@ -175,7 +175,7 @@ export interface GitAccountRecord {
 
 export interface LlmProviderRecord {
   id: string;
-  provider: 'anthropic' | 'openai' | 'ollama' | 'custom';
+  provider: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'custom';
   endpointUrl: string;
   selectedModel: string;
   explanationModel: string;
