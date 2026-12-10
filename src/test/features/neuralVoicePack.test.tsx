@@ -3,10 +3,9 @@ import { render, screen } from '@testing-library/react';
 import { AiPartnerPanel, AiPartnerService } from '@/components/workspace/AiPartnerPanel';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import type { ProjectRecord } from '@/features/backend/types';
-import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
+import { createPiperTtsEngine } from '@/features/voice/piperTts';
 import {
   disposeNeuralVoiceWorker,
-  isKokoroModelReady,
   isWhisperModelReady,
   mapHuggingFaceUrlToVoiceAsset,
   subscribeNeuralModelReadiness,
@@ -18,19 +17,14 @@ import {
   downsampleTo16kHz,
 } from '@/features/voice/whisperStt';
 
-describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => {
+describe('Neural Voice Pack Adapters (Stage 5.4b: Piper TTS + Whisper)', () => {
   afterEach(() => {
     disposeNeuralVoiceWorker();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('maps Hugging Face Hub URLs to local voice cache asset paths cleanly', () => {
-    expect(
-      mapHuggingFaceUrlToVoiceAsset(
-        'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx'
-      )
-    ).toBe('kokoro/onnx/model_quantized.onnx');
+  it('maps Whisper Hugging Face Hub URLs to local voice cache asset paths cleanly', () => {
     expect(
       mapHuggingFaceUrlToVoiceAsset(
         'https://huggingface.co/Xenova/whisper-tiny.en/resolve/main/onnx/encoder_model_quantized.onnx'
@@ -39,18 +33,18 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
     expect(mapHuggingFaceUrlToVoiceAsset('https://example.com/other.bin')).toBeNull();
   });
 
-  it('binds KokoroTtsEngine playback to selected output speaker via setSinkId and stops cleanly on barge-in', async () => {
+  it('binds PiperTtsEngine playback to selected output speaker via setSinkId and stops cleanly on barge-in', async () => {
     let packReady = false;
     const setSinkIdSpy = vi.fn().mockResolvedValue(undefined);
     const playSpy = vi.fn().mockResolvedValue(undefined);
     const pauseSpy = vi.fn();
 
     let createdAudio: any = null;
-    const createObjectURL = vi.fn().mockReturnValue('blob:kokoro-test-wav');
+    const createObjectURL = vi.fn().mockReturnValue('blob:piper-test-wav');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', { ...globalThis.URL, createObjectURL, revokeObjectURL });
 
-    const tts = createKokoroTtsEngine({
+    const tts = createPiperTtsEngine({
       isPackReady: () => packReady,
       synthesize: vi.fn().mockResolvedValue(new Blob(['RIFF'], { type: 'audio/wav' })),
       createAudioElement: () => {
@@ -85,14 +79,14 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
     // Barge-in stop pauses audio immediately & revokes blob URL cleanly
     tts.stop();
     expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:kokoro-test-wav');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:piper-test-wav');
   });
 
-  it('aborts pending Kokoro playback if stop() fires mid-synthesis', async () => {
+  it('aborts pending Piper playback if stop() fires mid-synthesis', async () => {
     let resolveSynth!: (blob: Blob) => void;
     const playSpy = vi.fn().mockResolvedValue(undefined);
 
-    const tts = createKokoroTtsEngine({
+    const tts = createPiperTtsEngine({
       isPackReady: () => true,
       synthesize: () =>
         new Promise<Blob>((resolve) => {
@@ -174,7 +168,7 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
     expect(states).toContain('transcribing');
   });
 
-  it('activates Neural Voice (Kokoro + Whisper) label inside AiPartnerPanel for non-realtime providers when voicePackReady is true', () => {
+  it('activates Neural Voice (Piper + Whisper) label inside AiPartnerPanel for non-realtime providers when voicePackReady is true', () => {
     const project: ProjectRecord = {
       id: 'p1',
       name: 'bankai',
@@ -226,10 +220,10 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
       />
     );
 
-    expect(screen.getByText(/Neural Voice \(Kokoro \+ Whisper\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Neural Voice \(Piper \+ Whisper\)/i)).toBeInTheDocument();
   });
 
-  it('deduplicates sequential warmup, tracks Whisper/Kokoro readiness, and resets on dispose', async () => {
+  it('deduplicates Whisper warmup, tracks readiness, and resets on dispose', async () => {
     const posted: Array<{ type: string; id?: number }> = [];
     const terminateSpy = vi.fn();
     let activeWorker: { onmessage: ((ev: MessageEvent) => void) | null } | null = null;
@@ -251,7 +245,7 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
 
     vi.stubGlobal('Worker', MockWorker);
 
-    const readinessEvents: Array<{ whisperReady: boolean; kokoroReady: boolean }> = [];
+    const readinessEvents: Array<{ whisperReady: boolean }> = [];
     const unsub = subscribeNeuralModelReadiness((state) => readinessEvents.push(state));
 
     try {
@@ -273,22 +267,13 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
         data: { type: 'model-ready', model: 'whisper' },
       } as MessageEvent);
       expect(isWhisperModelReady()).toBe(true);
-      expect(isKokoroModelReady()).toBe(false);
-
-      activeWorker!.onmessage?.({
-        data: { type: 'model-ready', model: 'kokoro' },
-      } as MessageEvent);
-      expect(isKokoroModelReady()).toBe(true);
 
       activeWorker!.onmessage?.({
         data: { type: 'warmup-result', id: jobId },
       } as MessageEvent);
 
       await expect(p1).resolves.toBeUndefined();
-      expect(readinessEvents).toEqual([
-        { whisperReady: true, kokoroReady: false },
-        { whisperReady: true, kokoroReady: true },
-      ]);
+      expect(readinessEvents).toEqual([{ whisperReady: true }]);
 
       // Already warm -> resolves immediately without posting another job
       await expect(warmupNeuralVoiceWorker()).resolves.toBeUndefined();
@@ -297,7 +282,6 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
       disposeNeuralVoiceWorker();
       expect(terminateSpy).toHaveBeenCalledTimes(1);
       expect(isWhisperModelReady()).toBe(false);
-      expect(isKokoroModelReady()).toBe(false);
     } finally {
       unsub();
     }
