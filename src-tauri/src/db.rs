@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_preferences.sql");
+const MIGRATION_003: &str = include_str!("../migrations/003_gemini_provider.sql");
 
 pub fn current_time_ms() -> i64 {
     SystemTime::now()
@@ -311,6 +312,25 @@ impl Database {
                 params!["002_preferences", current_time_ms()],
             )
             .map_err(|e| format!("Failed to record 002_preferences migration: {e}"))?;
+        }
+
+        let m003_applied: Option<String> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = '003_gemini_provider'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check 003_gemini_provider migration: {e}"))?;
+
+        if m003_applied.is_none() {
+            conn.execute_batch(MIGRATION_003)
+                .map_err(|e| format!("Failed to apply 003_gemini_provider migration: {e}"))?;
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params!["003_gemini_provider", current_time_ms()],
+            )
+            .map_err(|e| format!("Failed to record 003_gemini_provider migration: {e}"))?;
         }
 
         Ok(())
@@ -1634,5 +1654,68 @@ mod tests {
         assert_eq!(stats_after.activity_count, 0);
         assert_eq!(stats_after.chat_session_count, 0);
         assert_eq!(stats_after.chat_message_count, 0);
+    }
+
+    #[test]
+    fn permits_and_migrates_gemini_llm_provider_constraint() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let saved = db
+            .save_llm_provider(LlmProviderRecord {
+                id: String::new(),
+                provider: "gemini".to_string(),
+                endpoint_url: "https://generativelanguage.googleapis.com/v1beta".to_string(),
+                selected_model: "gemini-2.5-flash".to_string(),
+                explanation_model: "Gemini 2.5 Flash".to_string(),
+                voice_partner_mode: "Piper / Speech bridge".to_string(),
+                voice_supported: false,
+                secret_ref: Some("vault:llm:gemini".to_string()),
+                is_default: true,
+                last_verified_at: current_time_ms(),
+            })
+            .expect("save gemini provider");
+        assert_eq!(saved.provider, "gemini");
+
+        // Verify upgrade path from a legacy pre-003 database without 'gemini' in CHECK
+        let legacy_conn = Connection::open_in_memory().expect("legacy conn");
+        legacy_conn
+            .execute_batch(
+                "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);
+                 CREATE TABLE llm_providers (
+                     id TEXT PRIMARY KEY,
+                     provider TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'ollama', 'custom')),
+                     endpoint_url TEXT NOT NULL,
+                     selected_model TEXT NOT NULL,
+                     explanation_model TEXT NOT NULL,
+                     voice_partner_mode TEXT NOT NULL,
+                     voice_supported INTEGER NOT NULL DEFAULT 0,
+                     secret_ref TEXT,
+                     is_default INTEGER NOT NULL DEFAULT 0,
+                     last_verified_at INTEGER NOT NULL,
+                     UNIQUE(provider, endpoint_url)
+                 );
+                 INSERT INTO schema_migrations (version, applied_at) VALUES ('001_initial', 1), ('002_preferences', 1);
+                 INSERT INTO llm_providers VALUES ('old-1', 'ollama', 'http://localhost:11434', 'qwen2.5-coder:7b', 'qwen2.5-coder:7b', 'Local', 0, NULL, 1, 1);",
+            )
+            .expect("seed legacy schema");
+        Database::apply_migrations(&legacy_conn).expect("upgrade legacy schema");
+        let legacy_db = Database {
+            conn: Arc::new(Mutex::new(legacy_conn)),
+        };
+        let upgraded_gemini = legacy_db
+            .save_llm_provider(LlmProviderRecord {
+                id: String::new(),
+                provider: "gemini".to_string(),
+                endpoint_url: "https://generativelanguage.googleapis.com/v1beta".to_string(),
+                selected_model: "gemini-2.5-pro".to_string(),
+                explanation_model: "Gemini 2.5 Pro".to_string(),
+                voice_partner_mode: "Piper / Speech bridge".to_string(),
+                voice_supported: false,
+                secret_ref: Some("vault:llm:gemini".to_string()),
+                is_default: true,
+                last_verified_at: current_time_ms(),
+            })
+            .expect("save gemini after migration");
+        assert_eq!(upgraded_gemini.selected_model, "gemini-2.5-pro");
+        assert_eq!(legacy_db.list_llm_providers().expect("list").len(), 2);
     }
 }
