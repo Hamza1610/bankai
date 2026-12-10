@@ -9,6 +9,13 @@ import type {
 } from '@/features/backend/types';
 import type { OpenEditorTab } from '@/features/workspace/types';
 
+export interface SubagentInboxContextItem {
+  id: string;
+  role: string;
+  task: string;
+  findings: string;
+}
+
 export interface GroundedPromptInput {
   project: ProjectRecord;
   profile: ContributionProfileRecord | null;
@@ -19,6 +26,7 @@ export interface GroundedPromptInput {
   attachedContexts: Array<ChatContextItem & { snippet?: string }>;
   relevantSymbols: IndexedSymbolRecord[];
   symbolCallers: SymbolEdgeRecord[];
+  subagentInboxResults?: SubagentInboxContextItem[];
 }
 
 function getPersonaInstructions(mode: PartnerMode): string {
@@ -54,16 +62,34 @@ export function buildGroundedPartnerMessages(input: GroundedPromptInput): LlmCha
   }
 
   const actionSchema = [
-    'REAL-TIME EDITOR SYNCHRONIZATION ACTIONS:',
+    'REAL-TIME EDITOR SYNCHRONIZATION & TOOL CALLS:',
     'When referencing specific functions or line ranges present in the provided files or symbol index, emit one or more action tags so the IDE opens, scrolls, and highlights those exact lines in real time:',
     '<bankai_action>{"type":"highlight_range","path":"relative/path.ext","startLine":10,"endLine":18,"reason":"short note"}</bankai_action>',
     '<bankai_action>{"type":"scroll_to_line","path":"relative/path.ext","line":10}</bankai_action>',
-    'Only cite file paths and line numbers present in the supplied codebase context.',
+    'READ-ONLY CODEBASE TOOLS (bounded coordinator turn; max 4 hops; invoke only when needed context is missing):',
+    '<bankai_tool>{"tool":"read_file","args":{"path":"relative/path.ext","startLine":1,"endLine":120}}</bankai_tool>',
+    '<bankai_tool>{"tool":"search_code","args":{"query":"symbolOrText","maxResults":15}}</bankai_tool>',
+    '<bankai_tool>{"tool":"query_symbols","args":{"query":"SymbolName"}}</bankai_tool>',
+    '<bankai_tool>{"tool":"get_symbol_references","args":{"symbolName":"SymbolName"}}</bankai_tool>',
+    '<bankai_tool>{"tool":"git_status","args":{}}</bankai_tool>',
+    '<bankai_tool>{"tool":"git_diff","args":{"path":"relative/path.ext"}}</bankai_tool>',
+    '<bankai_tool>{"tool":"dispatch_subagent","args":{"role":"explorer","task":"scoped read-only check","targetPath":"relative/path.ext"}}</bankai_tool>',
+    'Only cite file paths and line numbers present in the supplied codebase context or tool outputs.',
   ];
 
   const contextSections: string[] = [
     `Repository: ${input.project.name} (branch: ${input.project.activeBranch || 'local'})`,
   ];
+
+  if (input.subagentInboxResults && input.subagentInboxResults.length > 0) {
+    const inboxLines = input.subagentInboxResults.map(
+      (item) =>
+        `<subagent_result id="${item.id}" role="${item.role}" task="${item.task}">\n${item.findings}\n</subagent_result>`
+    );
+    contextSections.push(
+      `BACKGROUND SUBAGENT INBOX RESULTS (acknowledge if relevant):\n${inboxLines.join('\n\n')}`
+    );
+  }
 
   if (input.relevantSymbols.length > 0) {
     const symList = input.relevantSymbols
