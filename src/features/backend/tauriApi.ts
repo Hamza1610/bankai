@@ -438,6 +438,11 @@ export const backendApi = {
     });
   },
 
+  synthesizePiperSpeech(text: string): Promise<ArrayBuffer> {
+    ensureTauri();
+    return invoke<ArrayBuffer>('synthesize_piper_speech', { text });
+  },
+
   onNativeMicAudio(cb: (ev: NativeMicChunkEvent) => void): Promise<UnlistenFn> {
     ensureTauri();
     return listen<NativeMicChunkEvent>('native-mic-audio', (ev) => cb(ev.payload));
