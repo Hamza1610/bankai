@@ -1,4 +1,4 @@
-export type LlmProviderType = 'anthropic' | 'openai' | 'ollama' | 'custom';
+export type LlmProviderType = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'custom';
 
 export interface LlmModelInfo {
   id: string;
