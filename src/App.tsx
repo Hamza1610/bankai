@@ -42,7 +42,7 @@ export function App() {
     document.documentElement.dataset.theme = preferences.theme;
   }, [preferences.theme]);
 
-  // Sequentially pre-warm Whisper -> Kokoro in the background after startup when Voice Pack is ready
+  // Pre-warm Whisper STT ONNX worker in the background after startup when Voice Pack is ready
   useEffect(() => {
     if (!isTauriRuntime()) return;
     if (voicePackStatus?.status === "ready") {
