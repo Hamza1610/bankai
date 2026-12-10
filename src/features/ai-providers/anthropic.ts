@@ -1,9 +1,11 @@
+import { streamProviderChat } from './chatStream';
 import {
   ILlmProviderClient,
   LlmChatRequest,
   LlmChatResult,
   LlmModelInfo,
   LlmProviderType,
+  LlmStreamChatRequest,
   LlmTestResult,
   RoleMapping,
 } from './types';
@@ -154,6 +156,50 @@ export class AnthropicClient implements ILlmProviderClient {
         model: typeof payload.model === 'string' ? payload.model : request.model,
         latencyMs: Math.round(performance.now() - start),
       };
+    } catch (err) {
+      return handleAiAxiosError(err, 'Anthropic chat request failed');
+    }
+  }
+
+  async streamChat(request: LlmStreamChatRequest): Promise<LlmChatResult> {
+    if (!request.apiKey || request.apiKey.trim().length === 0) {
+      return {
+        success: false,
+        error: { code: 'INVALID_API_KEY', message: 'Anthropic API key is required.' },
+      };
+    }
+
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      const systemParts = request.messages
+        .filter((m) => m.role === 'system')
+        .map((m) => m.content.trim())
+        .filter(Boolean);
+      const conversation = request.messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => ({ role: m.role, content: m.content }));
+      const body: Record<string, unknown> = {
+        model: request.model,
+        max_tokens: request.maxTokens ?? 2048,
+        messages: conversation,
+        stream: true,
+      };
+      if (systemParts.length > 0) body.system = systemParts.join('\n\n');
+      if (typeof request.temperature === 'number') body.temperature = request.temperature;
+      return await streamProviderChat({
+        endpoint,
+        path: '/messages',
+        headers: {
+          'x-api-key': request.apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body,
+        model: request.model,
+        providerLabel: 'Anthropic',
+        onDelta: request.onDelta,
+        signal: request.signal,
+      });
     } catch (err) {
       return handleAiAxiosError(err, 'Anthropic chat request failed');
     }

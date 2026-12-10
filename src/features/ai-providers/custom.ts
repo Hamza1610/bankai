@@ -1,9 +1,11 @@
+import { streamProviderChat } from './chatStream';
 import {
   ILlmProviderClient,
   LlmChatRequest,
   LlmChatResult,
   LlmModelInfo,
   LlmProviderType,
+  LlmStreamChatRequest,
   LlmTestResult,
   RoleMapping,
 } from './types';
@@ -121,6 +123,34 @@ export class CustomClient implements ILlmProviderClient {
         model: typeof payload.model === 'string' ? payload.model : request.model,
         latencyMs: Math.round(performance.now() - start),
       };
+    } catch (err) {
+      return handleAiAxiosError(err, 'Custom endpoint chat request failed');
+    }
+  }
+
+  async streamChat(request: LlmStreamChatRequest): Promise<LlmChatResult> {
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      const headers: Record<string, string> = {};
+      if (request.apiKey && request.apiKey.trim().length > 0) {
+        headers.Authorization = `Bearer ${request.apiKey.trim()}`;
+      }
+      return await streamProviderChat({
+        endpoint,
+        path: '/chat/completions',
+        headers,
+        body: {
+          model: request.model,
+          messages: request.messages,
+          max_tokens: request.maxTokens ?? 2048,
+          stream: true,
+        },
+        model: request.model,
+        providerLabel: 'Custom endpoint',
+        onDelta: request.onDelta,
+        signal: request.signal,
+        timeoutMs: 180000,
+      });
     } catch (err) {
       return handleAiAxiosError(err, 'Custom endpoint chat request failed');
     }

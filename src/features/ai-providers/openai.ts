@@ -1,9 +1,11 @@
+import { streamProviderChat } from './chatStream';
 import {
   ILlmProviderClient,
   LlmChatRequest,
   LlmChatResult,
   LlmModelInfo,
   LlmProviderType,
+  LlmStreamChatRequest,
   LlmTestResult,
   RoleMapping,
 } from './types';
@@ -160,6 +162,38 @@ export class OpenAiClient implements ILlmProviderClient {
         model: typeof payload.model === 'string' ? payload.model : request.model,
         latencyMs: Math.round(performance.now() - start),
       };
+    } catch (err) {
+      return handleAiAxiosError(err, 'OpenAI chat request failed');
+    }
+  }
+
+  async streamChat(request: LlmStreamChatRequest): Promise<LlmChatResult> {
+    if (!request.apiKey || request.apiKey.trim().length === 0) {
+      return {
+        success: false,
+        error: { code: 'INVALID_API_KEY', message: 'OpenAI API key is required.' },
+      };
+    }
+
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      const body: Record<string, unknown> = {
+        model: request.model,
+        messages: request.messages,
+        max_tokens: request.maxTokens ?? 2048,
+        stream: true,
+      };
+      if (typeof request.temperature === 'number') body.temperature = request.temperature;
+      return await streamProviderChat({
+        endpoint,
+        path: '/chat/completions',
+        headers: { Authorization: `Bearer ${request.apiKey.trim()}` },
+        body,
+        model: request.model,
+        providerLabel: 'OpenAI',
+        onDelta: request.onDelta,
+        signal: request.signal,
+      });
     } catch (err) {
       return handleAiAxiosError(err, 'OpenAI chat request failed');
     }

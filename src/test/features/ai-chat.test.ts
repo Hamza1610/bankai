@@ -6,6 +6,10 @@ import {
   OllamaClient,
   CustomClient,
 } from '@/features/ai-providers';
+import {
+  createChatDeltaParser,
+  parseTauriHttpError,
+} from '@/features/ai-providers/chatStream';
 
 async function startChatServer(
   handler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void
@@ -212,6 +216,90 @@ describe('Live LLM sendChat Implementation (Real HTTP Socket Tests)', () => {
       expect(badHtml.success).toBe(false);
       if (!badHtml.success) expect(badHtml.error.code).toBe('INVALID_RESPONSE');
     } finally {
+      await server.close();
+    }
+  });
+
+  it('OpenAiClient.streamChat emits tokens as SSE chunks arrive', async () => {
+    const client = new OpenAiClient();
+    const partials: string[] = [];
+    const server = await startChatServer((req, body, res) => {
+      const parsed = JSON.parse(body);
+      expect(parsed.stream).toBe(true);
+      expect(req.url).toBe('/chat/completions');
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      });
+      res.write('data: {"model":"gpt-4o","choices":[{"delta":{"content":"Hello"}}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":" there"}}]}\n\n');
+      res.end('data: [DONE]\n\n');
+    });
+
+    try {
+      const streamed = await client.streamChat({
+        apiKey: 'sk-proj-test',
+        model: 'gpt-4o',
+        endpointUrl: server.url,
+        messages: [{ role: 'user', content: 'Hi' }],
+        onDelta: (_delta, accumulated) => partials.push(accumulated),
+      });
+      expect(streamed.success).toBe(true);
+      if (streamed.success) {
+        expect(streamed.content).toBe('Hello there');
+        expect(streamed.model).toBe('gpt-4o');
+      }
+      expect(partials.at(-1)).toBe('Hello there');
+
+      const parser = createChatDeltaParser();
+      expect(parser.push('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')).toBe('Hello');
+      expect(parser.push('data: {"choices":[{"delta":{"content":" there"}}]}\n\n')).toBe(' there');
+      expect(parser.finish().content).toBe('Hello there');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('maps Tauri proxy HTTP errors and streams cleanly even without AbortSignal.any', async () => {
+    const unauthorized = parseTauriHttpError(
+      'HTTP 401: {"error":{"message":"Incorrect API key provided"}}',
+      'OpenAI'
+    );
+    expect(unauthorized?.success).toBe(false);
+    if (unauthorized && !unauthorized.success) {
+      expect(unauthorized.error.code).toBe('INVALID_API_KEY');
+      expect(unauthorized.error.details).toContain('Incorrect API key provided');
+    }
+
+    const rateLimited = parseTauriHttpError('HTTP 429: Slow down', 'Anthropic');
+    expect(rateLimited?.success).toBe(false);
+    if (rateLimited && !rateLimited.success) {
+      expect(rateLimited.error.code).toBe('RATE_LIMITED');
+    }
+
+    const client = new OpenAiClient();
+    const server = await startChatServer((_req, _body, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end('data: {"choices":[{"delta":{"content":"Compatible fallback"}}]}\n\ndata: [DONE]\n\n');
+    });
+
+    const originalAny = (AbortSignal as unknown as { any?: unknown }).any;
+    try {
+      (AbortSignal as unknown as { any?: unknown }).any = undefined;
+      const controller = new AbortController();
+      const res = await client.streamChat({
+        apiKey: 'sk-proj-test',
+        model: 'gpt-4o',
+        endpointUrl: server.url,
+        messages: [{ role: 'user', content: 'Hi' }],
+        signal: controller.signal,
+      });
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.content).toBe('Compatible fallback');
+      }
+    } finally {
+      (AbortSignal as unknown as { any?: unknown }).any = originalAny;
       await server.close();
     }
   });

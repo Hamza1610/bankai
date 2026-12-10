@@ -53,6 +53,11 @@ export interface LlmChatRequest {
   temperature?: number;
 }
 
+export interface LlmStreamChatRequest extends LlmChatRequest {
+  onDelta?: (delta: string, accumulated: string) => void;
+  signal?: AbortSignal;
+}
+
 export interface LlmChatSuccess {
   success: true;
   content: string;
@@ -70,4 +75,5 @@ export interface ILlmProviderClient {
   listModels(apiKey: string, endpointUrl?: string): Promise<LlmModelInfo[]>;
   getDefaultRoleMapping(selectedModelId: string, availableModels?: LlmModelInfo[]): RoleMapping;
   sendChat(request: LlmChatRequest): Promise<LlmChatResult>;
+  streamChat(request: LlmStreamChatRequest): Promise<LlmChatResult>;
 }

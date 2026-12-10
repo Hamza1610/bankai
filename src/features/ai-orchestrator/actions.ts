@@ -15,6 +15,16 @@ export interface ParsedAssistantResponse {
 }
 
 const ACTION_TAG_REGEX = /<bankai_action>\s*([\s\S]*?)\s*<\/bankai_action>/gi;
+
+/** Hides a bankai_action tag that has not closed yet, so streamed text stays readable. */
+export function hideIncompleteActionMarkup(raw: string): string {
+  const lower = raw.toLowerCase();
+  const open = lower.lastIndexOf('<bankai_action');
+  if (open < 0) return raw;
+  const close = lower.indexOf('</bankai_action>', open);
+  if (close >= 0) return raw;
+  return raw.slice(0, open);
+}
 const INLINE_CITATION_REGEX =
   /\b([A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(\d+)(?:[-–](\d+))?\b/g;
 

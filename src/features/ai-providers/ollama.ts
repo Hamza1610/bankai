@@ -1,9 +1,11 @@
+import { streamProviderChat } from './chatStream';
 import {
   ILlmProviderClient,
   LlmChatRequest,
   LlmChatResult,
   LlmModelInfo,
   LlmProviderType,
+  LlmStreamChatRequest,
   LlmTestResult,
   RoleMapping,
 } from './types';
@@ -101,6 +103,29 @@ export class OllamaClient implements ILlmProviderClient {
         model: typeof payload.model === 'string' ? payload.model : request.model,
         latencyMs: Math.round(performance.now() - start),
       };
+    } catch (err) {
+      return handleAiAxiosError(err, 'Ollama chat request failed');
+    }
+  }
+
+  async streamChat(request: LlmStreamChatRequest): Promise<LlmChatResult> {
+    try {
+      const endpoint = validateHttpEndpoint(request.endpointUrl ?? this.defaultEndpoint);
+      return await streamProviderChat({
+        endpoint,
+        path: '/api/chat',
+        headers: {},
+        body: {
+          model: request.model,
+          messages: request.messages,
+          stream: true,
+        },
+        model: request.model,
+        providerLabel: 'Ollama',
+        onDelta: request.onDelta,
+        signal: request.signal,
+        timeoutMs: 180000,
+      });
     } catch (err) {
       return handleAiAxiosError(err, 'Ollama chat request failed');
     }

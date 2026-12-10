@@ -18,6 +18,7 @@ import type {
   HostVerificationResult,
   HttpProxyRequest,
   HttpProxyResponse,
+  HttpStreamProxyRequest,
   IndexedSymbolRecord,
   IndexSummary,
   LlmProviderRecord,
@@ -379,6 +380,11 @@ export const backendApi = {
     return invoke('proxy_http_request', { request });
   },
 
+  proxyHttpStream(request: HttpStreamProxyRequest): Promise<string> {
+    ensureTauri();
+    return invoke('proxy_http_stream', { request });
+  },
+
   verifyHostInBrowser(instanceUrl: string, userAgent?: string): Promise<HostVerificationResult> {
     ensureTauri();
     return invoke('verify_host_in_browser', {
@@ -445,5 +451,10 @@ export const backendApi = {
   onVoicePackProgress(cb: (event: VoicePackProgressEvent) => void): Promise<UnlistenFn> {
     ensureTauri();
     return listen<VoicePackProgressEvent>('voice-pack-progress', (ev) => cb(ev.payload));
+  },
+
+  logVoiceDebug(message: string): Promise<void> {
+    if (!isTauriRuntime()) return Promise.resolve();
+    return invoke('log_voice_debug', { message });
   },
 };

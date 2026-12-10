@@ -238,6 +238,10 @@ export interface HttpProxyRequest {
   timeoutMs?: number;
 }
 
+export interface HttpStreamProxyRequest extends HttpProxyRequest {
+  streamId: string;
+}
+
 export interface HttpProxyResponse {
   status: number;
   statusText: string;
