@@ -4,6 +4,7 @@ import {
   getLlmProviderClient,
   AnthropicClient,
   OpenAiClient,
+  GeminiClient,
   OllamaClient,
   CustomClient,
   handleAiAxiosError,
@@ -42,9 +43,10 @@ async function getClosedEndpointUrl(suffix: string = ''): Promise<string> {
 
 describe('AI Provider Subsystem (Real HTTP Socket Tests)', () => {
   describe('Provider Factory (getLlmProviderClient)', () => {
-    it('returns concrete clients for anthropic, openai, ollama, and custom', () => {
+    it('returns concrete clients for anthropic, openai, gemini, ollama, and custom', () => {
       expect(getLlmProviderClient('anthropic')).toBeInstanceOf(AnthropicClient);
       expect(getLlmProviderClient('openai')).toBeInstanceOf(OpenAiClient);
+      expect(getLlmProviderClient('gemini')).toBeInstanceOf(GeminiClient);
       expect(getLlmProviderClient('ollama')).toBeInstanceOf(OllamaClient);
       expect(getLlmProviderClient('custom')).toBeInstanceOf(CustomClient);
     });
@@ -397,6 +399,90 @@ describe('AI Provider Subsystem (Real HTTP Socket Tests)', () => {
       );
       expect(rateLimited.success).toBe(false);
       if (!rateLimited.success) expect(rateLimited.error.code).toBe('RATE_LIMITED');
+    });
+  });
+
+  describe('GeminiClient', () => {
+    const client = new GeminiClient();
+
+    it('rejects empty keys immediately and maps API_KEY_INVALID 400 responses', async () => {
+      const empty = await client.testConnection('   ');
+      expect(empty.success).toBe(false);
+      if (!empty.success) expect(empty.error.code).toBe('INVALID_API_KEY');
+
+      const server = await startLocalServer((_req, res) => {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: 400,
+              message: 'API key not valid. Please pass a valid API key.',
+              status: 'INVALID_ARGUMENT',
+              details: [{ reason: 'API_KEY_INVALID' }],
+            },
+          })
+        );
+      });
+
+      try {
+        const res = await client.testConnection('AIza-bad', server.url);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.code).toBe('INVALID_API_KEY');
+        }
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('fetches generateContent models using x-goog-api-key and normalizes names', async () => {
+      let receivedKey: string | string[] | undefined;
+
+      const server = await startLocalServer((req, res) => {
+        receivedKey = req.headers['x-goog-api-key'];
+        if (req.url === '/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              models: [
+                {
+                  name: 'models/text-embedding-004',
+                  supportedGenerationMethods: ['embedContent'],
+                },
+                {
+                  name: 'models/gemini-2.5-pro',
+                  displayName: 'Gemini 2.5 Pro',
+                  inputTokenLimit: 1048576,
+                  supportedGenerationMethods: ['generateContent'],
+                },
+                {
+                  name: 'models/gemini-2.5-flash',
+                  displayName: 'Gemini 2.5 Flash',
+                  inputTokenLimit: 1048576,
+                  supportedGenerationMethods: ['generateContent'],
+                },
+              ],
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const res = await client.testConnection('AIza-valid-key', server.url);
+        expect(receivedKey).toBe('AIza-valid-key');
+        expect(res.success).toBe(true);
+        if (res.success) {
+          expect(res.models.map((m) => m.id)).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
+          expect(res.defaultModel).toBe('gemini-2.5-flash');
+          expect(res.roleMapping.explanation).toBe('Gemini 2.5 Flash');
+          expect(res.roleMapping.voiceSupported).toBe(false);
+        }
+      } finally {
+        await server.close();
+      }
     });
   });
 });
