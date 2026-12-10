@@ -64,32 +64,43 @@ struct VoicePackManifest {
 
 const MANIFEST_FILE: &str = "manifest.json";
 
-/// Required Hugging Face ONNX assets for Kokoro-82M TTS and Whisper tiny.en STT.
+#[cfg(target_os = "windows")]
+pub const PIPER_BINARY_REL_PATH: &str = "piper/piper.exe";
+#[cfg(not(target_os = "windows"))]
+pub const PIPER_BINARY_REL_PATH: &str = "piper/piper";
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const PIPER_RUNTIME_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz";
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+const PIPER_RUNTIME_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz";
+#[cfg(target_os = "windows")]
+const PIPER_RUNTIME_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const PIPER_RUNTIME_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_aarch64.tar.gz";
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+const PIPER_RUNTIME_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_x64.tar.gz";
+
+/// Required Piper native TTS assets and Whisper tiny.en ONNX assets.
 pub const DEFAULT_VOICE_PACK_SPECS: &[VoiceAssetSpec] = &[
-    // Kokoro-82M (quantized ONNX + default af_heart voice + tokenizer/config)
+    // Piper native neural TTS runtime + en_US-lessac-medium voice
     VoiceAssetSpec {
-        relative_path: "kokoro/config.json",
-        download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json",
+        relative_path: PIPER_BINARY_REL_PATH,
+        download_url: PIPER_RUNTIME_URL,
         expected_sha256: None,
     },
     VoiceAssetSpec {
-        relative_path: "kokoro/tokenizer.json",
-        download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/tokenizer.json",
+        relative_path: "piper/en_US-lessac-medium.onnx",
+        download_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
         expected_sha256: None,
     },
     VoiceAssetSpec {
-        relative_path: "kokoro/tokenizer_config.json",
-        download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/tokenizer_config.json",
-        expected_sha256: None,
-    },
-    VoiceAssetSpec {
-        relative_path: "kokoro/voices/af_heart.bin",
-        download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_heart.bin",
-        expected_sha256: None,
-    },
-    VoiceAssetSpec {
-        relative_path: "kokoro/onnx/model_quantized.onnx",
-        download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx",
+        relative_path: "piper/en_US-lessac-medium.onnx.json",
+        download_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
         expected_sha256: None,
     },
     // Whisper tiny.en (quantized encoder/decoder + tokenizer/preprocessor configs)
@@ -192,6 +203,127 @@ pub fn resolve_voice_asset_path(
     }
 
     Ok(voice_pack_root(base_local_data_dir).join(rel))
+}
+
+fn is_archive_asset(url: &str) -> bool {
+    url.ends_with(".tar.gz") || url.ends_with(".zip")
+}
+
+fn ensure_safe_archive_rel(path: &Path) -> Result<(), String> {
+    if path.is_absolute() {
+        return Err(format!("Unsafe absolute archive path: {}", path.display()));
+    }
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => {}
+            _ => return Err(format!("Unsafe path component in archive: {}", path.display())),
+        }
+    }
+    Ok(())
+}
+
+pub fn extract_voice_archive_part(
+    part_path: &Path,
+    root: &Path,
+    expected_final_path: &Path,
+    download_url: &str,
+    expected_sha256: Option<&str>,
+) -> Result<(u64, String), String> {
+    let meta = fs::metadata(part_path)
+        .map_err(|e| format!("Missing downloaded archive {}: {e}", part_path.display()))?;
+    if meta.len() == 0 {
+        let _ = fs::remove_file(part_path);
+        return Err(format!("Downloaded archive is empty (0 bytes): {download_url}"));
+    }
+    if let Some(expected) = expected_sha256 {
+        let archive_sha = sha256_file_hex(part_path)?;
+        if !archive_sha.eq_ignore_ascii_case(expected.trim()) {
+            let _ = fs::remove_file(part_path);
+            return Err(format!(
+                "SHA-256 verification failed for archive {download_url}: expected {expected}, got {archive_sha}"
+            ));
+        }
+    }
+
+    let extract_res: Result<(), String> = if download_url.ends_with(".tar.gz") {
+        let file = fs::File::open(part_path)
+            .map_err(|e| format!("Failed opening archive {}: {e}", part_path.display()))?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let mut archive = tar::Archive::new(decoder);
+        let entries = archive
+            .entries()
+            .map_err(|e| format!("Failed reading tar.gz entries: {e}"))?;
+        for entry in entries {
+            let mut entry = entry.map_err(|e| format!("Corrupt tar.gz entry: {e}"))?;
+            let rel = entry
+                .path()
+                .map_err(|e| format!("Invalid tar.gz entry path: {e}"))?
+                .into_owned();
+            ensure_safe_archive_rel(&rel)?;
+            entry
+                .unpack_in(root)
+                .map_err(|e| format!("Failed extracting {}: {e}", rel.display()))?;
+        }
+        Ok(())
+    } else if download_url.ends_with(".zip") {
+        let file = fs::File::open(part_path)
+            .map_err(|e| format!("Failed opening zip archive {}: {e}", part_path.display()))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Corrupt zip entry #{i}: {e}"))?;
+            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                return Err(format!("Unsafe zip entry path: {}", entry.name()));
+            };
+            let dest = root.join(&rel);
+            if entry.is_dir() {
+                fs::create_dir_all(&dest)
+                    .map_err(|e| format!("Failed creating dir {}: {e}", dest.display()))?;
+            } else {
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent).map_err(|e| {
+                        format!("Failed creating parent dir {}: {e}", parent.display())
+                    })?;
+                }
+                let mut out = fs::File::create(&dest)
+                    .map_err(|e| format!("Failed creating extracted file {}: {e}", dest.display()))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|e| format!("Failed writing extracted file {}: {e}", dest.display()))?;
+            }
+        }
+        Ok(())
+    } else {
+        Err(format!("Unsupported voice archive format: {download_url}"))
+    };
+
+    let _ = fs::remove_file(part_path);
+    extract_res?;
+
+    if !expected_final_path.is_file() {
+        return Err(format!(
+            "Archive did not contain expected binary {}",
+            expected_final_path.display()
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(expected_final_path, perms).map_err(|e| {
+            format!(
+                "Failed marking Piper executable {}: {e}",
+                expected_final_path.display()
+            )
+        })?;
+    }
+
+    let final_meta = fs::metadata(expected_final_path)
+        .map_err(|e| format!("Failed reading extracted binary metadata: {e}"))?;
+    let binary_sha = sha256_file_hex(expected_final_path)?;
+    Ok((final_meta.len(), binary_sha))
 }
 
 /// Verifies size + SHA-256 on a `.part` temp file before atomically committing to `final_path`.
@@ -377,6 +509,13 @@ pub async fn download_voice_pack_impl(
     };
     manifest.version = 1;
 
+    // Clean up legacy Kokoro WASM weights when migrating to Piper TTS, while preserving Whisper.
+    let legacy_kokoro = root.join("kokoro");
+    if legacy_kokoro.exists() {
+        let _ = fs::remove_dir_all(&legacy_kokoro);
+    }
+    manifest.files.retain(|k, _| !k.starts_with("kokoro/"));
+
     let total_files = specs.len();
     let mut cumulative_downloaded: u64 = 0;
 
@@ -465,8 +604,17 @@ pub async fn download_voice_pack_impl(
             .map_err(|e| format!("Failed flushing {}: {e}", part_path.display()))?;
         drop(part_file);
 
-        let (verified_bytes, sha256) =
-            verify_and_commit_part_file(&part_path, &final_path, spec.expected_sha256)?;
+        let (verified_bytes, sha256) = if is_archive_asset(spec.download_url) {
+            extract_voice_archive_part(
+                &part_path,
+                &root,
+                &final_path,
+                spec.download_url,
+                spec.expected_sha256,
+            )?
+        } else {
+            verify_and_commit_part_file(&part_path, &final_path, spec.expected_sha256)?
+        };
 
         manifest.files.insert(
             spec.relative_path.to_string(),
@@ -523,8 +671,8 @@ mod tests {
         let base = temp_base_dir("states");
         let test_specs = &[
             VoiceAssetSpec {
-                relative_path: "kokoro/config.json",
-                download_url: "https://example.com/config.json",
+                relative_path: "piper/en_US-lessac-medium.onnx.json",
+                download_url: "https://example.com/en_US-lessac-medium.onnx.json",
                 expected_sha256: None,
             },
             VoiceAssetSpec {
@@ -542,10 +690,10 @@ mod tests {
 
         // 2. One file committed -> Partial
         let root = voice_pack_root(&base);
-        let p1 = root.join("kokoro/config.json");
-        let p1_part = root.join("kokoro/config.json.part");
+        let p1 = root.join("piper/en_US-lessac-medium.onnx.json");
+        let p1_part = root.join("piper/en_US-lessac-medium.onnx.json.part");
         fs::create_dir_all(p1_part.parent().unwrap()).unwrap();
-        fs::write(&p1_part, b"{\"kokoro\":true}").unwrap();
+        fs::write(&p1_part, b"{\"piper\":true}").unwrap();
         let (len1, sha1) = verify_and_commit_part_file(&p1_part, &p1, None).unwrap();
 
         let s1 = inspect_voice_pack_status_with_specs(&base, test_specs);
@@ -565,11 +713,11 @@ mod tests {
             files: HashMap::new(),
         };
         manifest.files.insert(
-            "kokoro/config.json".to_string(),
+            "piper/en_US-lessac-medium.onnx.json".to_string(),
             VoiceManifestEntry {
                 sha256: sha1,
                 bytes: len1,
-                source_url: "https://example.com/config.json".to_string(),
+                source_url: "https://example.com/en_US-lessac-medium.onnx.json".to_string(),
             },
         );
         manifest.files.insert(
@@ -615,8 +763,8 @@ mod tests {
     fn rejects_sha256_mismatch_before_committing_partial_file() {
         let base = temp_base_dir("checksum");
         let root = voice_pack_root(&base);
-        let final_path = root.join("kokoro/model.onnx");
-        let part_path = root.join("kokoro/model.onnx.part");
+        let final_path = root.join("piper/en_US-lessac-medium.onnx");
+        let part_path = root.join("piper/en_US-lessac-medium.onnx.part");
         fs::create_dir_all(part_path.parent().unwrap()).unwrap();
         fs::write(&part_path, b"corrupted payload").unwrap();
 
@@ -630,11 +778,51 @@ mod tests {
     }
 
     #[test]
+    fn extracts_piper_tar_gz_archive_safely_into_voice_root() {
+        let base = temp_base_dir("piper-extract");
+        let root = voice_pack_root(&base);
+        fs::create_dir_all(&root).unwrap();
+        let archive_part = root.join("piper_runtime.tar.gz.part");
+
+        {
+            let tar_file = fs::File::create(&archive_part).unwrap();
+            let enc = flate2::write::GzEncoder::new(tar_file, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let bin_bytes = b"#!/bin/sh\necho ok\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bin_bytes.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, PIPER_BINARY_REL_PATH, &bin_bytes[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+
+        let expected_bin = root.join(PIPER_BINARY_REL_PATH);
+        let (bytes, sha) = extract_voice_archive_part(
+            &archive_part,
+            &root,
+            &expected_bin,
+            "https://example.com/piper.tar.gz",
+            None,
+        )
+        .unwrap();
+
+        assert!(expected_bin.is_file());
+        assert!(!archive_part.exists());
+        assert!(bytes > 0);
+        assert_eq!(sha.len(), 64);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn blocks_path_traversal_on_voice_asset_lookup() {
         let base = temp_base_dir("traversal");
         assert!(resolve_voice_asset_path(&base, "../bankai.vault").is_err());
         assert!(resolve_voice_asset_path(&base, "/etc/passwd").is_err());
-        assert!(resolve_voice_asset_path(&base, "kokoro/config.json").is_ok());
+        assert!(resolve_voice_asset_path(&base, "piper/en_US-lessac-medium.onnx.json").is_ok());
         let _ = fs::remove_dir_all(&base);
     }
 }
