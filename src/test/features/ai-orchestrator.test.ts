@@ -1,10 +1,20 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   parseWorkspaceActions,
   resolveWorkspaceActionPath,
   validateWorkspaceAction,
 } from '@/features/ai-orchestrator/actions';
+import { createSubagentJobInbox } from '@/features/ai-orchestrator/jobInbox';
 import { buildGroundedPartnerMessages } from '@/features/ai-orchestrator/promptBuilder';
+import {
+  executeCoordinatorTool,
+  MAX_TOOL_HOPS,
+  maskStreamingDirectives,
+  parseToolCalls,
+  runBoundedCoordinatorTurn,
+  ToolRuntimeContext,
+} from '@/features/ai-orchestrator/toolRegistry';
+import type { ILlmProviderClient } from '@/features/ai-providers';
 import type { ContributionProfileRecord, ProjectRecord } from '@/features/backend/types';
 
 describe('AI Orchestrator (Action Parser & Policy Prompt Grounding)', () => {
@@ -136,5 +146,218 @@ describe('AI Orchestrator (Action Parser & Policy Prompt Grounding)', () => {
     expect(msgs[0].content).toContain('referenced at src/validation.cpp:152');
     expect(msgs[0].content).toContain('1: line1');
     expect(msgs[1]).toEqual({ role: 'user', content: 'Walk me through CalculatePackageFee.' });
+  });
+
+  it('parses bankai_tool directives, masks partial markup, and enforces read-only repo bounds', async () => {
+    const partial = 'Inspecting file <bankai_tool>{"tool":"read_file"';
+    expect(maskStreamingDirectives(partial)).toBe('Inspecting file ');
+
+    const parsed = parseToolCalls(
+      'Checking\n<bankai_tool>{"tool":"read_file","args":{"path":"src/validation.cpp","startLine":1,"endLine":5}}</bankai_tool>\nDone.'
+    );
+    expect(parsed.displayText).toBe('Checking\n\nDone.');
+    expect(parsed.calls).toEqual([
+      { tool: 'read_file', args: { path: 'src/validation.cpp', startLine: 1, endLine: 5 } },
+    ]);
+
+    const ctx: ToolRuntimeContext = {
+      projectId: 'p1',
+      projectRoot: '/tmp/repo',
+      knownFiles: ['src/validation.cpp'],
+      openTabs: [],
+      readWorkspaceFile: vi.fn(async (_root, path) => `${path} line 1\n${path} line 2`),
+      searchWorkspaceText: vi.fn(async () => [
+        { relativePath: 'src/validation.cpp', lineNumber: 2, lineText: 'CAmount fee = 10;' },
+      ]),
+      queryIndexedSymbols: vi.fn(async () => []),
+      getSymbolReferences: vi.fn(async () => []),
+      gitWorkspaceStatus: vi.fn(async () => [{ relativePath: 'src/validation.cpp', status: 'modified' }]),
+      gitFileDiff: vi.fn(async () => '+CAmount fee = 10;'),
+    };
+
+    const rejected = await executeCoordinatorTool(
+      { tool: 'read_file', args: { path: '../../etc/passwd' } },
+      ctx
+    );
+    expect(rejected.ok).toBe(false);
+
+    const readOk = await executeCoordinatorTool(
+      { tool: 'read_file', args: { path: 'validation.cpp', startLine: 1, endLine: 2 } },
+      ctx
+    );
+    expect(readOk.ok).toBe(true);
+    expect(readOk.output).toContain('1: src/validation.cpp line 1');
+
+    const gitOk = await executeCoordinatorTool({ tool: 'git_status', args: {} }, ctx);
+    expect(gitOk.ok).toBe(true);
+    expect(gitOk.output).toContain('modified src/validation.cpp');
+  });
+
+  it('runs a bounded multi-hop coordinator turn and caps infinite tool loops at MAX_TOOL_HOPS', async () => {
+    let turnCount = 0;
+    const mockClient: ILlmProviderClient = {
+      provider: 'custom',
+      defaultEndpoint: 'http://localhost:1/v1',
+      testConnection: vi.fn(),
+      listModels: vi.fn(),
+      getDefaultRoleMapping: vi.fn(),
+      sendChat: vi.fn(),
+      streamChat: vi.fn(async ({ messages }) => {
+        turnCount += 1;
+        if (turnCount === 1) {
+          return {
+            success: true as const,
+            model: 'mock-model',
+            latencyMs: 5,
+            content:
+              'Let me check.\n<bankai_tool>{"tool":"search_code","args":{"query":"CalculatePackageFee"}}</bankai_tool>',
+          };
+        }
+        const lastMsg = messages[messages.length - 1]?.content || '';
+        expect(lastMsg).toContain('<bankai_tool_result tool="search_code" ok="true">');
+        return {
+          success: true as const,
+          model: 'mock-model',
+          latencyMs: 5,
+          content: 'Found `CalculatePackageFee` cleanly at `src/validation.cpp:143`.',
+        };
+      }),
+    };
+
+    const statuses: Array<string | null> = [];
+    const ctx: ToolRuntimeContext = {
+      projectId: 'p1',
+      projectRoot: '/tmp/repo',
+      knownFiles: ['src/validation.cpp'],
+      openTabs: [],
+      searchWorkspaceText: vi.fn(async () => [
+        { relativePath: 'src/validation.cpp', lineNumber: 143, lineText: 'CAmount CalculatePackageFee()' },
+      ]),
+      queryIndexedSymbols: vi.fn(async () => []),
+      getSymbolReferences: vi.fn(async () => []),
+      gitFileDiff: vi.fn(async () => ''),
+    };
+
+    const result = await runBoundedCoordinatorTurn({
+      client: mockClient,
+      apiKey: 'k',
+      model: 'mock-model',
+      endpointUrl: 'http://localhost:1/v1',
+      messages: [{ role: 'user', content: 'Where is CalculatePackageFee?' }],
+      toolContext: ctx,
+      onToolStatus: (s) => statuses.push(s),
+    });
+
+    expect(result.success).toBe(true);
+    expect(turnCount).toBe(2);
+    expect(result.toolHistory).toHaveLength(1);
+    expect(result.toolHistory[0].tool).toBe('search_code');
+    expect(statuses).toContain('Running search_code...');
+    expect(statuses.at(-1)).toBeNull();
+
+    // Verify bounded cap when a misbehaving model never stops requesting tools
+    let loopCalls = 0;
+    const runawayClient: ILlmProviderClient = {
+      provider: 'custom',
+      defaultEndpoint: 'http://localhost:1/v1',
+      testConnection: vi.fn(),
+      listModels: vi.fn(),
+      getDefaultRoleMapping: vi.fn(),
+      sendChat: vi.fn(),
+      streamChat: vi.fn(async () => {
+        loopCalls += 1;
+        return {
+          success: true as const,
+          model: 'mock-model',
+          latencyMs: 5,
+          content: '<bankai_tool>{"tool":"git_status","args":{}}</bankai_tool>Checking again.',
+        };
+      }),
+    };
+    const boundedRes = await runBoundedCoordinatorTurn({
+      client: runawayClient,
+      apiKey: 'k',
+      model: 'mock-model',
+      endpointUrl: 'http://localhost:1/v1',
+      messages: [{ role: 'user', content: 'Check status' }],
+      toolContext: ctx,
+    });
+    expect(boundedRes.success).toBe(true);
+    expect(loopCalls).toBe(MAX_TOOL_HOPS);
+  });
+
+  it('manages SubagentJobInbox async completion, Ollama single-GPU preemption, and prompt injection', async () => {
+    const inbox = createSubagentJobInbox();
+    inbox.setCoordinatorBusy(true, true);
+
+    const ctx: ToolRuntimeContext = {
+      projectId: 'p1',
+      projectRoot: '/tmp/repo',
+      knownFiles: ['src/validation.cpp'],
+      openTabs: [],
+      readWorkspaceFile: vi.fn(async () => 'CAmount CalculatePackageFee() { return 0; }'),
+      searchWorkspaceText: vi.fn(async () => [
+        { relativePath: 'src/validation.cpp', lineNumber: 1, lineText: 'CAmount CalculatePackageFee()' },
+      ]),
+      queryIndexedSymbols: vi.fn(async () => []),
+      getSymbolReferences: vi.fn(async () => []),
+      gitFileDiff: vi.fn(async () => ''),
+    };
+
+    const job = inbox.enqueue({
+      role: 'explorer',
+      task: 'Inspect CalculatePackageFee',
+      targetPath: 'src/validation.cpp',
+      toolContext: ctx,
+    });
+
+    // While coordinator holds Ollama single-GPU lock, job stays queued without blocking
+    expect(inbox.listJobs()[0].status).toBe('queued');
+
+    // Release GPU turn -> subagent runs to completion asynchronously
+    inbox.setCoordinatorBusy(false, true);
+    await vi.waitFor(() => {
+      expect(inbox.listJobs()[0].status).toBe('completed');
+    });
+
+    const pending = inbox.getPendingResults();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].id).toBe(job.id);
+
+    const msgs = buildGroundedPartnerMessages({
+      project: {
+        id: 'p1',
+        name: 'bitcoin/bitcoin',
+        localPath: '/tmp/bitcoin',
+        remoteUrl: '',
+        provider: 'github',
+        isGitRepo: true,
+        activeBranch: 'master',
+        status: 'ready',
+        isActive: true,
+        astSymbolCount: 1,
+        lastOpenedAt: 0,
+        createdAt: 0,
+      },
+      profile: null,
+      mode: 'teach',
+      userPrompt: 'What did you find?',
+      history: [],
+      activeFile: null,
+      attachedContexts: [],
+      relevantSymbols: [],
+      symbolCallers: [],
+      subagentInboxResults: pending.map((p) => ({
+        id: p.id,
+        role: p.role,
+        task: p.task,
+        findings: p.findings,
+      })),
+    });
+    expect(msgs[0].content).toContain('<subagent_result id="job-1" role="explorer"');
+    expect(msgs[0].content).toContain('READ-ONLY CODEBASE TOOLS');
+
+    inbox.markAcknowledged([job.id]);
+    expect(inbox.getPendingResults()).toHaveLength(0);
   });
 });
