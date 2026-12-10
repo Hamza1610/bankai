@@ -19,6 +19,7 @@ import {
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import { getLlmProviderClient } from '@/features/ai-providers';
 import {
+  hideIncompleteActionMarkup,
   parseWorkspaceActions,
   validateWorkspaceAction,
   WorkspaceAction,
@@ -36,9 +37,14 @@ import {
   SpeechQueueController,
   startMicStream,
   SttEngine,
+  takeUnspokenSpeech,
   TtsEngine,
 } from '@/features/voice/audioPipeline';
 import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
+import {
+  isKokoroModelReady,
+  subscribeNeuralModelReadiness,
+} from '@/features/voice/neuralWorkerClient';
 import { createWhisperSttEngine } from '@/features/voice/whisperStt';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
@@ -220,18 +226,31 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   const [symbolSuggestions, setSymbolSuggestions] = useState<IndexedSymbolRecord[]>([]);
 
   const [isSending, setIsSending] = useState(false);
+  const [liveReply, setLiveReply] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
 
   const voicePackReadyRef = useRef(voicePackReady);
   voicePackReadyRef.current = voicePackReady;
+  const [kokoroReady, setKokoroReady] = useState<boolean>(() => isKokoroModelReady());
+
+  useEffect(() => {
+    setKokoroReady(isKokoroModelReady());
+    return subscribeNeuralModelReadiness((state) => {
+      setKokoroReady(state.kokoroReady);
+    });
+  }, []);
 
   const resolvedTtsEngine = useMemo(() => {
     if (customTtsEngine) return customTtsEngine;
+    const browserFallback = createBrowserSpeechTts();
     if (voicePackReady) {
-      return createKokoroTtsEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
+      if (!isTauriRuntime() || kokoroReady || !browserFallback.isAvailable()) {
+        return createKokoroTtsEngine({ isPackReady: () => Boolean(voicePackReadyRef.current) });
+      }
+      return browserFallback;
     }
-    return createBrowserSpeechTts();
-  }, [customTtsEngine, voicePackReady]);
+    return browserFallback;
+  }, [customTtsEngine, voicePackReady, kokoroReady]);
 
   const resolvedSttEngine = useMemo(() => {
     if (customSttEngine) return customSttEngine;
@@ -272,6 +291,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   const pttPendingFlushRef = useRef(false);
   const pttBufferRef = useRef('');
   const unmountedRef = useRef(false);
+  const activeStreamAbortRef = useRef<AbortController | null>(null);
   const voiceModeRef = useRef(voiceMode);
   const localInputDeviceRef = useRef(localInputDevice);
   const shortcutRef = useRef(audioPreferences?.pushToTalkShortcut || 'Hold Space');
@@ -421,6 +441,8 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      activeStreamAbortRef.current?.abort();
+      activeStreamAbortRef.current = null;
       stopCaptureHardware(false);
       speechQueueRef.current?.cancelAll();
     };
@@ -437,7 +459,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   }, [voiceGreetingSeq]);
 
   const handleNewChat = async () => {
+    activeStreamAbortRef.current?.abort();
+    activeStreamAbortRef.current = null;
     setChatError(null);
+    setLiveReply(null);
     setShowMoreMenu(false);
     const session = await service.createChatSession(
       project.id,
@@ -453,6 +478,9 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   };
 
   const handleSelectSession = async (session: ChatSessionRecord) => {
+    activeStreamAbortRef.current?.abort();
+    activeStreamAbortRef.current = null;
+    setLiveReply(null);
     setShowMoreMenu(false);
     setActiveSession(session);
     setPartnerMode(session.mode);
@@ -494,11 +522,6 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     [fileTree, openTabs, onOpenAndHighlight]
   );
 
-  const speakGuidanceIfEnabled = (text: string) => {
-    if (voiceModeRef.current === 'text-only') return;
-    speechQueueRef.current?.enqueue(text);
-  };
-
   const handleStopSpeaking = () => {
     speechQueueRef.current?.cancelAll();
     setIsSpeaking(false);
@@ -514,7 +537,12 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       return;
     }
 
+    activeStreamAbortRef.current?.abort();
+    const streamAbort = new AbortController();
+    activeStreamAbortRef.current = streamAbort;
+
     setIsSending(true);
+    let speechOwnsRearm = false;
     try {
       let currentSession = activeSession;
       if (!currentSession) {
@@ -532,6 +560,35 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       }
 
       const contextsSnapshot = [...attachedContexts];
+      let spokenLength = 0;
+      const seenActionKeys = new Set<string>();
+      const appliedActions: WorkspaceAction[] = [];
+
+      const publishSpeech = (displayText: string, flush: boolean) => {
+        if (voiceModeRef.current === 'text-only') return;
+        const next = takeUnspokenSpeech(displayText, spokenLength, flush);
+        spokenLength = next.spokenLength;
+        if (!next.piece) return;
+        const queue = speechQueueRef.current;
+        queue?.enqueue(next.piece);
+        if (queue?.isSpeaking()) speechOwnsRearm = true;
+      };
+
+      const revealPartial = (raw: string, flushSpeech: boolean) => {
+        const parsedNow = parseWorkspaceActions(hideIncompleteActionMarkup(raw));
+        setLiveReply(parsedNow.displayText);
+        const fresh = parsedNow.actions.filter((action) => {
+          const key = JSON.stringify(action);
+          if (seenActionKeys.has(key)) return false;
+          seenActionKeys.add(key);
+          return true;
+        });
+        if (fresh.length > 0) {
+          appliedActions.push(...dispatchValidatedActions(fresh));
+        }
+        publishSpeech(parsedNow.displayText, flushSpeech);
+      };
+
       const userMsg = await service.appendChatMessage(
         currentSession.id,
         'user',
@@ -544,6 +601,11 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       setMessages((prev) => [...prev, userMsg]);
       setPromptInput('');
       setAttachedContexts([]);
+      setLiveReply('');
+
+      if (voiceModeRef.current === 'guidance' && continuousWantedRef.current) {
+        stopCaptureHardware(true);
+      }
 
       // Ground LLM with indexed symbols & call-site edges matching prompt tokens or active file
       const tokens = prompt
@@ -578,37 +640,62 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       });
 
       const client = getLlmProviderClient(llmConfig.provider);
-      const response = await client.sendChat({
+      const response = await client.streamChat({
         apiKey: llmConfig.apiKey,
         model: llmConfig.selectedModel,
         endpointUrl: llmConfig.endpointUrl,
         messages: groundedMessages,
+        signal: streamAbort.signal,
+        onDelta: (_delta, accumulated) => {
+          if (unmountedRef.current || streamAbort.signal.aborted) return;
+          revealPartial(accumulated, false);
+        },
       });
 
+      if (unmountedRef.current || streamAbort.signal.aborted) {
+        setLiveReply(null);
+        return;
+      }
+
       if (!response.success) {
+        setLiveReply(null);
         setChatError(response.error.message);
         return;
       }
 
+      revealPartial(response.content, true);
       const parsed = parseWorkspaceActions(response.content);
-      const dispatchedActions = dispatchValidatedActions(parsed.actions);
-
       const partnerMsg = await service.appendChatMessage(
         currentSession.id,
         'partner',
         partnerMode,
         response.model,
         parsed.displayText || response.content,
-        JSON.stringify(dispatchedActions),
+        JSON.stringify(appliedActions),
         []
       );
 
+      setLiveReply(null);
       setMessages((prev) => [...prev, partnerMsg]);
-      speakGuidanceIfEnabled(parsed.displayText || response.content);
     } catch (err: any) {
-      setChatError(typeof err === 'string' ? err : err?.message || 'Failed to get AI response.');
+      if (!unmountedRef.current && !streamAbort.signal.aborted) {
+        setLiveReply(null);
+        setChatError(typeof err === 'string' ? err : err?.message || 'Failed to get AI response.');
+      }
     } finally {
+      if (activeStreamAbortRef.current === streamAbort) {
+        activeStreamAbortRef.current = null;
+      }
       setIsSending(false);
+      if (
+        !unmountedRef.current &&
+        !speechOwnsRearm &&
+        continuousWantedRef.current &&
+        voiceModeRef.current === 'guidance' &&
+        !speechQueueRef.current?.isSpeaking()
+      ) {
+        void startListeningRef.current(true);
+      }
     }
   };
 
@@ -1120,6 +1207,18 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               </div>
             );
           })
+        )}
+
+        {liveReply !== null && (
+          <div
+            aria-live="polite"
+            className="rounded-xl bg-app-elevated border border-app-border p-3.5 space-y-2"
+          >
+            <p className="text-[11px] font-medium text-text-muted">Partner</p>
+            <p className="text-xs sm:text-sm text-text-primary leading-relaxed whitespace-pre-wrap">
+              {liveReply || '…'}
+            </p>
+          </div>
         )}
 
         {chatError && (

@@ -1,5 +1,65 @@
-import { KokoroTTS, env as kokoroEnv } from 'kokoro-js';
 import { env, pipeline } from '@huggingface/transformers';
+
+function traceWorker(line: string): void {
+  self.postMessage({ type: 'trace', line });
+}
+
+// Install ReadableStream async-iterator polyfill BEFORE dynamically importing kokoro-js/phonemizer.
+// WebKitGTK WebWorkers can lack ReadableStream.prototype[Symbol.asyncIterator], causing phonemizer's
+// gzip eSpeak data decompression (`for await (const chunk of stream)`) to stall silently at startup.
+if (
+  typeof ReadableStream !== 'undefined' &&
+  !(Symbol.asyncIterator in ReadableStream.prototype)
+) {
+  (ReadableStream.prototype as unknown as Record<symbol, unknown>)[Symbol.asyncIterator] =
+    function (this: ReadableStream<unknown>) {
+      const reader = this.getReader();
+      return {
+        async next() {
+          const res = await reader.read();
+          if (res.done) {
+            try {
+              reader.releaseLock();
+            } catch {
+              // Ignore lock release errors
+            }
+          }
+          return res;
+        },
+        async return() {
+          await reader.cancel().catch(() => {});
+          try {
+            reader.releaseLock();
+          } catch {
+            // Ignore lock release errors
+          }
+          return { done: true as const, value: undefined };
+        },
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    };
+  traceWorker('worker: polyfilled ReadableStream[Symbol.asyncIterator] for phonemizer');
+}
+
+self.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason instanceof Error ? event.reason.message : String(event.reason);
+  traceWorker(`worker: unhandledrejection -> ${reason}`);
+});
+
+self.addEventListener('error', (event) => {
+  traceWorker(`worker: uncaught error -> ${event.message || 'unknown error'}`);
+});
+
+let kokoroModulePromise: Promise<typeof import('kokoro-js')> | null = null;
+function loadKokoroModule(): Promise<typeof import('kokoro-js')> {
+  if (!kokoroModulePromise) {
+    traceWorker('worker: importing kokoro-js module');
+    kokoroModulePromise = import('kokoro-js');
+  }
+  return kokoroModulePromise;
+}
 
 const KOKORO_PREFIX = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/';
 const WHISPER_PREFIX = 'https://huggingface.co/Xenova/whisper-tiny.en/resolve/main/';
@@ -52,31 +112,40 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
     try {
       const bytes = await fetchCachedAssetFromMain(assetPath);
       if (bytes && bytes.byteLength > 0) {
+        traceWorker(`worker: fetch HIT -> ${assetPath} (${bytes.byteLength} bytes)`);
         return buildCachedResponse(url, bytes);
       }
+      traceWorker(`worker: fetch MISS -> ${assetPath}, falling back to network`);
     } catch {
-      // Fall back to network if local lookup fails
+      traceWorker(`worker: fetch lookup error -> ${assetPath}, falling back to network`);
     }
+  } else if (url.includes('/ort/')) {
+    traceWorker(`worker: fetch ORT asset -> ${url}`);
   }
   return nativeFetch(input, init);
 };
 
-// Route Transformers.js ONNX + tokenizer lookups to Tauri's app_local_data_dir voice cache.
+// Route Transformers.js ONNX + tokenizer lookups strictly to Tauri's app_local_data_dir
+// voice cache, disabling WebKitGTK CacheStorage writes that stall on 92 MB Kokoro files.
 const envRecord = env as unknown as Record<string, unknown>;
 envRecord.allowLocalModels = false;
-envRecord.useBrowserCache = true;
+envRecord.useBrowserCache = false;
 envRecord.useCustomCache = true;
 envRecord.customCache = {
   async match(request: string | URL | Request): Promise<Response | undefined> {
     const url = typeof request === 'string' ? request : request instanceof URL ? request.href : request.url;
     const assetPath = mapUrlToAssetPath(url);
-    if (!assetPath) return undefined;
+    if (!assetPath) {
+      return undefined;
+    }
 
     try {
       const bytes = await fetchCachedAssetFromMain(assetPath);
       if (!bytes || bytes.byteLength === 0) {
+        traceWorker(`worker: customCache MISS -> ${assetPath}`);
         return undefined;
       }
+      traceWorker(`worker: customCache HIT -> ${assetPath} (${bytes.byteLength} bytes)`);
       return buildCachedResponse(url, bytes);
     } catch {
       return undefined;
@@ -87,8 +156,8 @@ envRecord.customCache = {
   },
 };
 
-// Configure single-threaded local ONNX Runtime WASM inside /ort/ on BOTH transformers.js
-// and kokoro-js's bundled onnxruntime-web so neither fetches CDN WASM or spawns pthread workers.
+// Configure single-threaded local ONNX Runtime WASM inside /ort/ so both Kokoro and
+// Whisper share one runtime with zero CDN fetches or pthread worker hangs.
 const ortOrigin =
   typeof self !== 'undefined' &&
   typeof self.location?.origin === 'string' &&
@@ -97,8 +166,6 @@ const ortOrigin =
     : '';
 const ortWasmPaths = `${ortOrigin}/ort/`;
 
-kokoroEnv.wasmPaths = ortWasmPaths;
-
 const onnxBackend = (envRecord.backends as { onnx?: { wasm?: Record<string, unknown> } })?.onnx;
 if (onnxBackend?.wasm) {
   onnxBackend.wasm.wasmPaths = ortWasmPaths;
@@ -106,8 +173,11 @@ if (onnxBackend?.wasm) {
   onnxBackend.wasm.proxy = false;
 }
 
-let kokoroInstance: Awaited<ReturnType<typeof KokoroTTS.from_pretrained>> | null = null;
-let kokoroLoadPromise: Promise<Awaited<ReturnType<typeof KokoroTTS.from_pretrained>>> | null = null;
+traceWorker(`worker: initialized (ortWasmPaths=${ortWasmPaths}, numThreads=1)`);
+
+type KokoroTtsInstance = Awaited<ReturnType<typeof import('kokoro-js')['KokoroTTS']['from_pretrained']>>;
+let kokoroInstance: KokoroTtsInstance | null = null;
+let kokoroLoadPromise: Promise<KokoroTtsInstance> | null = null;
 
 type AsrCallable = (audio: Float32Array, options?: Record<string, unknown>) => Promise<{ text?: string }>;
 let whisperInstance: AsrCallable | null = null;
@@ -116,30 +186,42 @@ let whisperLoadPromise: Promise<AsrCallable> | null = null;
 async function ensureKokoro(jobId?: number) {
   if (kokoroInstance) return kokoroInstance;
   if (!kokoroLoadPromise) {
+    const t0 = Date.now();
+    traceWorker('worker: KokoroTTS.from_pretrained start (dtype=q8, device=wasm)');
     if (typeof jobId === 'number') {
       self.postMessage({ type: 'stage', id: jobId, stage: 'Loading Kokoro-82M ONNX & voices...' });
     }
-    kokoroLoadPromise = KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: 'q8',
-      device: 'wasm',
-      progress_callback: (info: any) => {
-        if (typeof jobId === 'number' && info?.file) {
-          self.postMessage({
-            type: 'stage',
-            id: jobId,
-            stage: `Loading Kokoro (${info.file})...`,
-          });
-        }
-      },
-    })
-      .then((tts) => {
-        kokoroInstance = tts;
-        return tts;
-      })
-      .catch((err) => {
-        kokoroLoadPromise = null;
-        throw err;
+    kokoroLoadPromise = (async () => {
+      const { KokoroTTS } = await loadKokoroModule();
+      const tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+        dtype: 'q8',
+        device: 'wasm',
+        progress_callback: (info: any) => {
+          if (info?.status || info?.file) {
+            traceWorker(
+              `worker: kokoro progress status=${info.status ?? ''} file=${info.file ?? ''} loaded=${info.loaded ?? ''}`
+            );
+          }
+          if (typeof jobId === 'number' && info?.file) {
+            self.postMessage({
+              type: 'stage',
+              id: jobId,
+              stage: `Loading Kokoro (${info.file})...`,
+            });
+          }
+        },
       });
+      traceWorker(`worker: KokoroTTS.from_pretrained READY in ${Date.now() - t0}ms`);
+      kokoroInstance = tts;
+      self.postMessage({ type: 'model-ready', model: 'kokoro' });
+      return tts;
+    })().catch((err) => {
+      traceWorker(
+        `worker: KokoroTTS.from_pretrained FAILED: ${err instanceof Error ? err.message : String(err)}`
+      );
+      kokoroLoadPromise = null;
+      throw err;
+    });
   }
   return kokoroLoadPromise;
 }
@@ -147,6 +229,8 @@ async function ensureKokoro(jobId?: number) {
 async function ensureWhisper(jobId?: number): Promise<AsrCallable> {
   if (whisperInstance) return whisperInstance;
   if (!whisperLoadPromise) {
+    const t0 = Date.now();
+    traceWorker('worker: whisper pipeline start (dtype=q8, device=wasm)');
     if (typeof jobId === 'number') {
       self.postMessage({ type: 'stage', id: jobId, stage: 'Loading Whisper tiny.en ONNX...' });
     }
@@ -154,6 +238,11 @@ async function ensureWhisper(jobId?: number): Promise<AsrCallable> {
       dtype: 'q8',
       device: 'wasm',
       progress_callback: (info: any) => {
+        if (info?.status || info?.file) {
+          traceWorker(
+            `worker: whisper progress status=${info.status ?? ''} file=${info.file ?? ''}`
+          );
+        }
         if (typeof jobId === 'number' && info?.file) {
           self.postMessage({
             type: 'stage',
@@ -164,10 +253,15 @@ async function ensureWhisper(jobId?: number): Promise<AsrCallable> {
       },
     } as Record<string, unknown>)
       .then((fn) => {
+        traceWorker(`worker: whisper pipeline READY in ${Date.now() - t0}ms`);
         whisperInstance = fn as unknown as AsrCallable;
+        self.postMessage({ type: 'model-ready', model: 'whisper' });
         return whisperInstance;
       })
       .catch((err) => {
+        traceWorker(
+          `worker: whisper pipeline FAILED: ${err instanceof Error ? err.message : String(err)}`
+        );
         whisperLoadPromise = null;
         throw err;
       });
@@ -193,24 +287,56 @@ self.onmessage = async (event: MessageEvent<any>) => {
     return;
   }
 
+  if (data.type === 'warmup') {
+    try {
+      traceWorker(`worker: warmup start job=${data.id} (whisper -> kokoro)`);
+      await ensureWhisper(data.id);
+      await ensureKokoro(data.id);
+      traceWorker(`worker: warmup COMPLETE job=${data.id}`);
+      self.postMessage({ type: 'warmup-result', id: data.id });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      traceWorker(`worker: warmup ERROR job=${data.id} -> ${msg}`);
+      self.postMessage({ type: 'warmup-error', id: data.id, error: msg });
+    }
+    return;
+  }
+
   if (data.type === 'synthesize') {
     try {
+      traceWorker(`worker: synthesize start job=${data.id}`);
       const tts = await ensureKokoro(data.id);
-      self.postMessage({ type: 'stage', id: data.id, stage: 'Synthesizing neural speech...' });
-      const audio = await tts.generate(String(data.text || ''), {
-        voice: (data.voice || 'af_heart') as any,
-      });
+      self.postMessage({ type: 'stage', id: data.id, stage: 'Phonemizing & generating speech...' });
+      const tGen = Date.now();
+      traceWorker(`worker: tts.generate calling voice=${data.voice || 'af_heart'}`);
+      const heartbeat = setInterval(() => {
+        traceWorker(`worker: tts.generate still running (${Date.now() - tGen}ms elapsed)...`);
+      }, 15_000);
+      let audio: Awaited<ReturnType<typeof tts.generate>>;
+      try {
+        audio = await tts.generate(String(data.text || ''), {
+          voice: (data.voice || 'af_heart') as any,
+        });
+      } finally {
+        clearInterval(heartbeat);
+      }
+      traceWorker(
+        `worker: tts.generate done in ${Date.now() - tGen}ms (samples=${audio.audio?.length ?? 0})`
+      );
       const blob = audio.toBlob();
       const buffer = await blob.arrayBuffer();
+      traceWorker(`worker: WAV encoded (${buffer.byteLength} bytes), posting back`);
       self.postMessage(
         { type: 'synthesize-result', id: data.id, wavBuffer: buffer },
         { transfer: [buffer] }
       );
     } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      traceWorker(`worker: synthesize ERROR job=${data.id} -> ${msg}`);
       self.postMessage({
         type: 'synthesize-error',
         id: data.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
     }
     return;

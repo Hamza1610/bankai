@@ -4,7 +4,14 @@ import { AiPartnerPanel, AiPartnerService } from '@/components/workspace/AiPartn
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import type { ProjectRecord } from '@/features/backend/types';
 import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
-import { mapHuggingFaceUrlToVoiceAsset } from '@/features/voice/neuralWorkerClient';
+import {
+  disposeNeuralVoiceWorker,
+  isKokoroModelReady,
+  isWhisperModelReady,
+  mapHuggingFaceUrlToVoiceAsset,
+  subscribeNeuralModelReadiness,
+  warmupNeuralVoiceWorker,
+} from '@/features/voice/neuralWorkerClient';
 import {
   createVadSegmenter,
   createWhisperSttEngine,
@@ -13,6 +20,7 @@ import {
 
 describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => {
   afterEach(() => {
+    disposeNeuralVoiceWorker();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -219,5 +227,79 @@ describe('Neural Voice Pack Adapters (Stage 5.4b: Kokoro-82M + Whisper)', () => 
     );
 
     expect(screen.getByText(/Neural Voice \(Kokoro \+ Whisper\)/i)).toBeInTheDocument();
+  });
+
+  it('deduplicates sequential warmup, tracks Whisper/Kokoro readiness, and resets on dispose', async () => {
+    const posted: Array<{ type: string; id?: number }> = [];
+    const terminateSpy = vi.fn();
+    let activeWorker: { onmessage: ((ev: MessageEvent) => void) | null } | null = null;
+
+    class MockWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: ErrorEvent) => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      constructor() {
+        activeWorker = this;
+      }
+      postMessage(data: { type: string; id?: number }) {
+        posted.push(data);
+      }
+      terminate() {
+        terminateSpy();
+      }
+    }
+
+    vi.stubGlobal('Worker', MockWorker);
+
+    const readinessEvents: Array<{ whisperReady: boolean; kokoroReady: boolean }> = [];
+    const unsub = subscribeNeuralModelReadiness((state) => readinessEvents.push(state));
+
+    try {
+      const stages: string[] = [];
+      const p1 = warmupNeuralVoiceWorker((s) => stages.push(s));
+      const p2 = warmupNeuralVoiceWorker();
+
+      expect(p1).toBe(p2);
+      expect(posted).toHaveLength(1);
+      expect(posted[0].type).toBe('warmup');
+      const jobId = posted[0].id;
+
+      activeWorker!.onmessage?.({
+        data: { type: 'stage', id: jobId, stage: 'Loading Whisper tiny.en ONNX...' },
+      } as MessageEvent);
+      expect(stages).toContain('Loading Whisper tiny.en ONNX...');
+
+      activeWorker!.onmessage?.({
+        data: { type: 'model-ready', model: 'whisper' },
+      } as MessageEvent);
+      expect(isWhisperModelReady()).toBe(true);
+      expect(isKokoroModelReady()).toBe(false);
+
+      activeWorker!.onmessage?.({
+        data: { type: 'model-ready', model: 'kokoro' },
+      } as MessageEvent);
+      expect(isKokoroModelReady()).toBe(true);
+
+      activeWorker!.onmessage?.({
+        data: { type: 'warmup-result', id: jobId },
+      } as MessageEvent);
+
+      await expect(p1).resolves.toBeUndefined();
+      expect(readinessEvents).toEqual([
+        { whisperReady: true, kokoroReady: false },
+        { whisperReady: true, kokoroReady: true },
+      ]);
+
+      // Already warm -> resolves immediately without posting another job
+      await expect(warmupNeuralVoiceWorker()).resolves.toBeUndefined();
+      expect(posted).toHaveLength(1);
+
+      disposeNeuralVoiceWorker();
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+      expect(isWhisperModelReady()).toBe(false);
+      expect(isKokoroModelReady()).toBe(false);
+    } finally {
+      unsub();
+    }
   });
 });

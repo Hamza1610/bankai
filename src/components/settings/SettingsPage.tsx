@@ -31,7 +31,15 @@ import {
   TtsEngine,
 } from '@/features/voice/audioPipeline';
 import { createKokoroTtsEngine } from '@/features/voice/kokoroTts';
-import { transcribeWithWhisperWorker } from '@/features/voice/neuralWorkerClient';
+import {
+  clearVoiceTraceHistory,
+  disposeNeuralVoiceWorker,
+  getVoiceTraceHistory,
+  isKokoroModelReady,
+  subscribeVoiceTrace,
+  transcribeWithWhisperWorker,
+  warmupNeuralVoiceWorker,
+} from '@/features/voice/neuralWorkerClient';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
   AppPreferencesRecord,
@@ -242,6 +250,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   } | null>(null);
   const [transcribingSample, setTranscribingSample] = useState(false);
   const [sampleTranscript, setSampleTranscript] = useState<string | null>(null);
+  const [voiceTraceLines, setVoiceTraceLines] = useState<string[]>(() => getVoiceTraceHistory());
 
   const voiceTestEngineRef = useRef<TtsEngine | null>(null);
   const micTestHandleRef = useRef<MicStreamHandle | null>(null);
@@ -285,7 +294,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [loadAll]);
 
   useEffect(() => {
+    const unsub = subscribeVoiceTrace((line) => {
+      setVoiceTraceLines((prev) => [...prev.slice(-49), line]);
+    });
     return () => {
+      unsub();
       voiceTestEngineRef.current?.stop();
       micTestHandleRef.current?.stop();
       if (micTestTimerRef.current !== null) {
@@ -600,6 +613,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setVoicePackStatus(nextStatus);
       onVoicePackStatusChange?.(nextStatus);
       setStatusMessage('Downloaded Kokoro-82M + Whisper local neural voice pack.');
+      if (nextStatus.status === 'ready') {
+        void warmupNeuralVoiceWorker().catch(() => {});
+      }
     } catch (err: any) {
       setVoicePackError(typeof err === 'string' ? err : err?.message || 'Voice pack download failed.');
     } finally {
@@ -612,6 +628,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     if (!service.deleteVoicePack) return;
     setVoicePackError(null);
     try {
+      disposeNeuralVoiceWorker();
       await service.deleteVoicePack();
       const nextStatus = service.getVoicePackStatus
         ? await service.getVoicePackStatus()
@@ -651,11 +668,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       return;
     }
 
+    clearVoiceTraceHistory();
+    setVoiceTraceLines([]);
     voiceTestEngineRef.current = engine;
     setVoiceTesting(true);
     setMicTestState(null);
     setVoiceTestState(
-      packReady ? 'Synthesizing Kokoro-82M voice sample...' : 'Speaking browser speech sample...'
+      packReady
+        ? isKokoroModelReady()
+          ? 'Synthesizing Kokoro-82M voice sample...'
+          : 'Warming up Kokoro-82M neural voice (first load takes ~2 min)...'
+        : 'Speaking browser speech sample...'
     );
 
     let playbackFailed = false;
@@ -1263,6 +1286,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       <p role="alert" className="text-xs text-rose-400">
                         {voicePackError || voicePackStatus?.errorMessage}
                       </p>
+                    )}
+
+                    {voiceTraceLines.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-app-editor border border-app-border space-y-1">
+                        <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-text-muted">
+                          <span>Voice Trace Log</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearVoiceTraceHistory();
+                              setVoiceTraceLines([]);
+                            }}
+                            className="hover:text-text-primary cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <pre className="max-h-36 overflow-y-auto text-[11px] font-mono text-text-secondary whitespace-pre-wrap select-text">
+                          {voiceTraceLines.join('\n')}
+                        </pre>
+                      </div>
                     )}
                   </div>
                 </div>

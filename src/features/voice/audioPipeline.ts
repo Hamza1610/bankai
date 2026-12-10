@@ -310,6 +310,69 @@ export function splitIntoSpeechChunks(text: string, maxChunkLength = 260): strin
   return chunks;
 }
 
+function maskIncompleteCodeFence(rawText: string): string {
+  const fenceMatches = rawText.match(/```/g);
+  if (!fenceMatches || fenceMatches.length % 2 === 0) return rawText;
+  const lastFence = rawText.lastIndexOf('```');
+  return lastFence >= 0 ? rawText.slice(0, lastFence) : rawText;
+}
+
+/**
+ * Returns the next unspoken sentence from a growing transcript.
+ * Incomplete trailing text (or an unclosed code fence) stays queued until `flush` is true.
+ */
+export function takeUnspokenSpeech(
+  fullText: string,
+  spokenLength: number,
+  flush: boolean
+): { piece: string; spokenLength: number } {
+  const sourceText = flush ? fullText : maskIncompleteCodeFence(fullText);
+  const maskedTrailingFence = sourceText.length < fullText.length;
+  const hadTrailingWhitespace = /\s$/.test(sourceText);
+  const clean = sanitizeSpeechText(sourceText);
+  const cursor = Math.max(0, Math.min(spokenLength, clean.length));
+  const unspoken = clean.slice(cursor);
+  if (!unspoken.trim()) {
+    return { piece: '', spokenLength: cursor };
+  }
+
+  let end = -1;
+  if (flush) {
+    end = unspoken.length;
+  } else {
+    for (let i = 0; i < unspoken.length; i += 1) {
+      const ch = unspoken[i];
+      if (ch === '.' || ch === '!' || ch === '?') {
+        const next = unspoken[i + 1];
+        if (next && /\s/.test(next)) {
+          end = i + 1;
+        } else if (
+          (next === '"' || next === "'" || next === ')' || next === ']') &&
+          unspoken[i + 2] &&
+          /\s/.test(unspoken[i + 2])
+        ) {
+          end = i + 2;
+        } else if (
+          !next &&
+          (maskedTrailingFence || hadTrailingWhitespace)
+        ) {
+          end = i + 1;
+        }
+      }
+    }
+  }
+
+  if (end <= 0) {
+    return { piece: '', spokenLength: cursor };
+  }
+
+  const piece = unspoken.slice(0, end).trim();
+  return {
+    piece,
+    spokenLength: cursor + end,
+  };
+}
+
 /**
  * Zero-download fallback TTS engine backed by the host WebView's speechSynthesis API.
  */
@@ -509,6 +572,7 @@ interface SpeechRecognitionCtor {
 export function createBrowserSpeechStt(): SttEngine {
   let recognition: InstanceType<SpeechRecognitionCtor> | null = null;
   let intentionalStop = false;
+  let finishActiveSession: (() => void) | null = null;
 
   const getCtor = (): SpeechRecognitionCtor | null => {
     if (typeof window === 'undefined') return null;
@@ -529,17 +593,18 @@ export function createBrowserSpeechStt(): SttEngine {
       const Ctor = getCtor();
       if (!Ctor) return false;
 
-      if (recognition) {
-        try {
-          recognition.stop();
-        } catch {
-          // Ignore prior stop error
-        }
-        recognition = null;
-      }
-
+      this.stop();
       intentionalStop = false;
       const instance = new Ctor();
+      let ended = false;
+      const finish = () => {
+        if (ended) return;
+        ended = true;
+        if (finishActiveSession === finish) finishActiveSession = null;
+        if (recognition === instance) recognition = null;
+        options.onEnd?.();
+      };
+      finishActiveSession = finish;
       instance.continuous = options.continuous ?? false;
       instance.interimResults = options.interimResults ?? true;
       instance.lang = options.lang ?? 'en-US';
@@ -574,10 +639,7 @@ export function createBrowserSpeechStt(): SttEngine {
       };
 
       instance.onend = () => {
-        if (recognition === instance) {
-          recognition = null;
-        }
-        options.onEnd?.();
+        finish();
       };
 
       recognition = instance;
@@ -586,6 +648,8 @@ export function createBrowserSpeechStt(): SttEngine {
     },
     stop(): void {
       intentionalStop = true;
+      const finish = finishActiveSession;
+      finishActiveSession = null;
       if (recognition) {
         try {
           recognition.stop();
@@ -594,6 +658,7 @@ export function createBrowserSpeechStt(): SttEngine {
         }
         recognition = null;
       }
+      finish?.();
     },
   };
 }

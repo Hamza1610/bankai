@@ -11,6 +11,10 @@ import {
 import type { VerifiedLlmConfig } from "./components/setup/Step3AiProvider";
 import type { GitAccountProfile } from "./features/git-providers";
 import { backendApi, isTauriRuntime } from "./features/backend/tauriApi";
+import {
+  disposeNeuralVoiceWorker,
+  warmupNeuralVoiceWorker,
+} from "./features/voice/neuralWorkerClient";
 import type {
   AppPreferencesRecord,
   ContributionProfileRecord,
@@ -37,6 +41,19 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
   }, [preferences.theme]);
+
+  // Sequentially pre-warm Whisper -> Kokoro in the background after startup when Voice Pack is ready
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (voicePackStatus?.status === "ready") {
+      const timer = setTimeout(() => {
+        void warmupNeuralVoiceWorker().catch(() => {});
+      }, 2000);
+      return () => clearTimeout(timer);
+    }
+    disposeNeuralVoiceWorker();
+    return undefined;
+  }, [voicePackStatus?.status]);
 
   // Global Ctrl + , shortcut for Settings outside Workspace (Workspace also handles it)
   useEffect(() => {

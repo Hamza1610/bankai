@@ -9,6 +9,7 @@ import {
   resolveAudioOutputDeviceId,
   sanitizeSpeechText,
   splitIntoSpeechChunks,
+  takeUnspokenSpeech,
   startMicStream,
   TtsEngine,
 } from '@/features/voice/audioPipeline';
@@ -124,6 +125,21 @@ describe('audioPipeline (Stage 5.4a)', () => {
 
     const chunks = splitIntoSpeechChunks('First sentence is clear. Second sentence explains more details.', 35);
     expect(chunks).toEqual(['First sentence is clear.', 'Second sentence explains more details.']);
+
+    const waiting = takeUnspokenSpeech('Hello there', 0, false);
+    expect(waiting.piece).toBe('');
+    const dottedPath = takeUnspokenSpeech('Check src/lib.rs before editing', 0, false);
+    expect(dottedPath.piece).toBe('');
+    const unclosedFence = takeUnspokenSpeech(
+      'Here is code.\n```rust\nfn main() { a.b(); }',
+      0,
+      false
+    );
+    expect(unclosedFence.piece).toBe('Here is code.');
+    const first = takeUnspokenSpeech('Hello there. More is coming', 0, false);
+    expect(first.piece).toBe('Hello there.');
+    const rest = takeUnspokenSpeech('Hello there. More is coming', first.spokenLength, true);
+    expect(rest.piece).toBe('More is coming');
 
     const spoken: string[] = [];
     let pendingEnd: (() => void) | undefined;
