@@ -119,7 +119,7 @@ describe('audioPipeline (Stage 5.4a)', () => {
 
   it('sanitizes bankai_action tags and markdown and manages speech queue + barge-in cancellation', () => {
     const clean = sanitizeSpeechText(
-      '## Summary\nLook at `src/lib.rs` **here**.\n<bankai_action>{"type":"open_file","path":"src/lib.rs"}</bankai_action>'
+      '## Summary\nLook at `src/lib.rs` **here**.\n<bankai_tool>{"tool":"read_file","args":{"path":"src/lib.rs"}}</bankai_tool>\n<bankai_action>{"type":"open_file","path":"src/lib.rs"}</bankai_action>'
     );
     expect(clean).toBe('Summary Look at src/lib.rs here.');
 
