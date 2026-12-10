@@ -8,9 +8,8 @@ interface PendingWorkerRpc<T> {
   refreshTimeout: () => void;
 }
 
-const KOKORO_URL_PREFIX = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/';
 const WHISPER_URL_PREFIX = 'https://huggingface.co/Xenova/whisper-tiny.en/resolve/main/';
-const RPC_STAGE_TIMEOUT_MS = 240_000;
+const RPC_STAGE_TIMEOUT_MS = 120_000;
 
 export type VoiceTraceListener = (line: string) => void;
 const traceListeners = new Set<VoiceTraceListener>();
@@ -55,9 +54,6 @@ export function clearVoiceTraceHistory(): void {
  * Maps a Hugging Face hub download URL to Bankai's app_local_data_dir/models/voice/ relative key.
  */
 export function mapHuggingFaceUrlToVoiceAsset(url: string): string | null {
-  if (url.startsWith(KOKORO_URL_PREFIX)) {
-    return `kokoro/${url.slice(KOKORO_URL_PREFIX.length)}`;
-  }
   if (url.startsWith(WHISPER_URL_PREFIX)) {
     return `whisper/${url.slice(WHISPER_URL_PREFIX.length)}`;
   }
@@ -66,7 +62,6 @@ export function mapHuggingFaceUrlToVoiceAsset(url: string): string | null {
 
 export interface NeuralModelReadiness {
   whisperReady: boolean;
-  kokoroReady: boolean;
 }
 
 export type NeuralReadinessListener = (state: NeuralModelReadiness) => void;
@@ -74,15 +69,13 @@ export type NeuralReadinessListener = (state: NeuralModelReadiness) => void;
 let sharedWorker: Worker | null = null;
 let rpcSeq = 0;
 let whisperReady = false;
-let kokoroReady = false;
 let warmupInFlight: Promise<void> | null = null;
 const readinessListeners = new Set<NeuralReadinessListener>();
-const pendingSynthesize = new Map<number, PendingWorkerRpc<Blob>>();
 const pendingTranscribe = new Map<number, PendingWorkerRpc<string>>();
 const pendingWarmup = new Map<number, PendingWorkerRpc<void>>();
 
 function notifyReadiness(): void {
-  const snapshot: NeuralModelReadiness = { whisperReady, kokoroReady };
+  const snapshot: NeuralModelReadiness = { whisperReady };
   for (const listener of readinessListeners) {
     try {
       listener(snapshot);
@@ -90,10 +83,6 @@ function notifyReadiness(): void {
       // Ignore UI subscriber error
     }
   }
-}
-
-export function isKokoroModelReady(): boolean {
-  return kokoroReady;
 }
 
 export function isWhisperModelReady(): boolean {
@@ -117,10 +106,6 @@ function settlePending<T>(map: Map<number, PendingWorkerRpc<T>>, id: number): Pe
 
 function failAllPending(err: Error): void {
   emitVoiceTrace(`worker error/terminated: ${err.message}`);
-  for (const [, p] of pendingSynthesize) {
-    clearTimeout(p.timer);
-    p.reject(err);
-  }
   for (const [, p] of pendingTranscribe) {
     clearTimeout(p.timer);
     p.reject(err);
@@ -129,13 +114,11 @@ function failAllPending(err: Error): void {
     clearTimeout(p.timer);
     p.reject(err);
   }
-  pendingSynthesize.clear();
   pendingTranscribe.clear();
   pendingWarmup.clear();
   warmupInFlight = null;
-  if (whisperReady || kokoroReady) {
+  if (whisperReady) {
     whisperReady = false;
-    kokoroReady = false;
     notifyReadiness();
   }
   if (sharedWorker) {
@@ -149,7 +132,7 @@ function failAllPending(err: Error): void {
 }
 
 export function disposeNeuralVoiceWorker(): void {
-  if (!sharedWorker && !whisperReady && !kokoroReady && !warmupInFlight) {
+  if (!sharedWorker && !whisperReady && !warmupInFlight) {
     return;
   }
   failAllPending(new Error('Neural voice worker disposed.'));
@@ -161,7 +144,7 @@ function getOrCreateNeuralWorker(): Worker {
     throw new Error('Web Workers are unavailable in this environment.');
   }
 
-  emitVoiceTrace('client: spawning module WebWorker ./neuralVoiceWorker.ts');
+  emitVoiceTrace('client: spawning Whisper WebWorker ./neuralVoiceWorker.ts');
   const worker = new Worker(new URL('./neuralVoiceWorker.ts', import.meta.url), {
     type: 'module',
   });
@@ -178,19 +161,12 @@ function getOrCreateNeuralWorker(): Worker {
     if (msg.type === 'stage') {
       const stageText = String(msg.stage || 'Working...');
       emitVoiceTrace(`stage[job=${msg.id}]: ${stageText}`);
-      const p =
-        pendingSynthesize.get(msg.id) ??
-        pendingTranscribe.get(msg.id) ??
-        pendingWarmup.get(msg.id);
+      const p = pendingTranscribe.get(msg.id) ?? pendingWarmup.get(msg.id);
       if (p) {
         p.refreshTimeout();
         p.onStage?.(stageText);
       }
       if (pendingWarmup.has(msg.id)) {
-        for (const synth of pendingSynthesize.values()) {
-          synth.refreshTimeout();
-          synth.onStage?.(stageText);
-        }
         for (const trans of pendingTranscribe.values()) {
           trans.refreshTimeout();
           trans.onStage?.(stageText);
@@ -202,9 +178,6 @@ function getOrCreateNeuralWorker(): Worker {
     if (msg.type === 'model-ready') {
       if (msg.model === 'whisper' && !whisperReady) {
         whisperReady = true;
-        notifyReadiness();
-      } else if (msg.model === 'kokoro' && !kokoroReady) {
-        kokoroReady = true;
         notifyReadiness();
       }
       return;
@@ -226,16 +199,11 @@ function getOrCreateNeuralWorker(): Worker {
             `client: cache-lookup ok -> ${relPath} (${buf.byteLength} bytes in ${Date.now() - t0}ms)`
           );
           if (relPath.endsWith('.onnx')) {
-            for (const p of pendingSynthesize.values()) {
-              p.refreshTimeout();
-              p.onStage?.('Compiling Kokoro-82M ONNX WASM graph (first load takes ~2 min)...');
-            }
             for (const p of pendingTranscribe.values()) {
               p.refreshTimeout();
             }
             for (const p of pendingWarmup.values()) {
               p.refreshTimeout();
-              p.onStage?.('Compiling Kokoro-82M ONNX WASM graph (first load takes ~2 min)...');
             }
           }
           worker.postMessage(
@@ -249,23 +217,6 @@ function getOrCreateNeuralWorker(): Worker {
           );
           worker.postMessage({ type: 'cache-response', id: msg.id, buffer: null });
         });
-      return;
-    }
-
-    if (msg.type === 'synthesize-result') {
-      const pending = settlePending(pendingSynthesize, msg.id);
-      if (!pending) return;
-      const bytes = msg.wavBuffer?.byteLength ?? 0;
-      emitVoiceTrace(`client: synthesize-result job=${msg.id} (${bytes} bytes WAV)`);
-      pending.resolve(new Blob([msg.wavBuffer], { type: 'audio/wav' }));
-      return;
-    }
-
-    if (msg.type === 'synthesize-error') {
-      const pending = settlePending(pendingSynthesize, msg.id);
-      if (!pending) return;
-      emitVoiceTrace(`client: synthesize-error job=${msg.id} -> ${msg.error}`);
-      pending.reject(new Error(msg.error || 'Kokoro synthesis failed.'));
       return;
     }
 
@@ -297,7 +248,7 @@ function getOrCreateNeuralWorker(): Worker {
       const pending = settlePending(pendingWarmup, msg.id);
       if (!pending) return;
       emitVoiceTrace(`client: warmup-error job=${msg.id} -> ${msg.error}`);
-      pending.reject(new Error(msg.error || 'Neural voice warmup failed.'));
+      pending.reject(new Error(msg.error || 'Whisper STT warmup failed.'));
     }
   };
 
@@ -312,47 +263,6 @@ function getOrCreateNeuralWorker(): Worker {
 
   sharedWorker = worker;
   return worker;
-}
-
-export function synthesizeWithKokoroWorker(
-  text: string,
-  voice = 'af_heart',
-  onStage?: (stage: string) => void
-): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    try {
-      const worker = getOrCreateNeuralWorker();
-      const id = ++rpcSeq;
-      emitVoiceTrace(`client: dispatch synthesize job=${id} chars=${text.length}`);
-      onStage?.('Starting Kokoro worker...');
-
-      const armTimer = () =>
-        setTimeout(() => {
-          const stale = settlePending(pendingSynthesize, id);
-          if (stale) {
-            emitVoiceTrace(`client: TIMEOUT synthesize job=${id} after ${RPC_STAGE_TIMEOUT_MS}ms`);
-            stale.reject(
-              new Error('Kokoro voice synthesis timed out waiting for ONNX WASM worker.')
-            );
-          }
-        }, RPC_STAGE_TIMEOUT_MS);
-
-      const entry: PendingWorkerRpc<Blob> = {
-        resolve,
-        reject,
-        onStage,
-        timer: armTimer(),
-        refreshTimeout: () => {
-          clearTimeout(entry.timer);
-          entry.timer = armTimer();
-        },
-      };
-      pendingSynthesize.set(id, entry);
-      worker.postMessage({ type: 'synthesize', id, text, voice });
-    } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)));
-    }
-  });
 }
 
 export function transcribeWithWhisperWorker(
@@ -397,7 +307,7 @@ export function transcribeWithWhisperWorker(
 }
 
 export function warmupNeuralVoiceWorker(onStage?: (stage: string) => void): Promise<void> {
-  if (kokoroReady && whisperReady) {
+  if (whisperReady) {
     return Promise.resolve();
   }
   if (typeof Worker === 'undefined') {
@@ -412,14 +322,14 @@ export function warmupNeuralVoiceWorker(onStage?: (stage: string) => void): Prom
       const worker = getOrCreateNeuralWorker();
       const id = ++rpcSeq;
       emitVoiceTrace(`client: dispatch warmup job=${id}`);
-      onStage?.('Warming up Whisper & Kokoro neural voice...');
+      onStage?.('Warming up Whisper STT...');
 
       const armTimer = () =>
         setTimeout(() => {
           const stale = settlePending(pendingWarmup, id);
           if (stale) {
             emitVoiceTrace(`client: TIMEOUT warmup job=${id} after ${RPC_STAGE_TIMEOUT_MS}ms`);
-            stale.reject(new Error('Neural voice warmup timed out waiting for ONNX WASM worker.'));
+            stale.reject(new Error('Whisper warmup timed out waiting for ONNX WASM worker.'));
           }
         }, RPC_STAGE_TIMEOUT_MS);
 
