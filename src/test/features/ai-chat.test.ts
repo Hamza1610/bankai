@@ -3,6 +3,7 @@ import http from 'http';
 import {
   AnthropicClient,
   OpenAiClient,
+  GeminiClient,
   OllamaClient,
   CustomClient,
 } from '@/features/ai-providers';
@@ -300,6 +301,89 @@ describe('Live LLM sendChat Implementation (Real HTTP Socket Tests)', () => {
       }
     } finally {
       (AbortSignal as unknown as { any?: unknown }).any = originalAny;
+      await server.close();
+    }
+  });
+
+  it('GeminiClient sends systemInstruction + role mapping on :generateContent and streams :streamGenerateContent SSE', async () => {
+    const client = new GeminiClient();
+    let capturedUrl = '';
+    let capturedKey: string | string[] | undefined;
+    let capturedBody: any = null;
+
+    const server = await startChatServer((req, body, res) => {
+      capturedUrl = req.url || '';
+      capturedKey = req.headers['x-goog-api-key'];
+      capturedBody = JSON.parse(body);
+
+      if (capturedUrl === '/models/gemini-2.5-flash:generateContent') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            modelVersion: 'gemini-2.5-flash',
+            candidates: [{ content: { parts: [{ text: 'Verifies mempool fee rate.' }] } }],
+          })
+        );
+        return;
+      }
+
+      if (capturedUrl === '/models/gemini-2.5-flash:streamGenerateContent?alt=sse') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"modelVersion":"gemini-2.5-flash","candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}\n\n');
+        res.end('data: {"candidates":[{"content":{"parts":[{"text":" Gemini"}]}}]}\n\n');
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    try {
+      const chatRes = await client.sendChat({
+        apiKey: 'AIza-test-gemini',
+        model: 'models/gemini-2.5-flash',
+        endpointUrl: server.url,
+        messages: [
+          { role: 'system', content: 'Be concise.' },
+          { role: 'user', content: 'Hi' },
+          { role: 'assistant', content: 'Hello' },
+          { role: 'user', content: 'Explain fees.' },
+        ],
+      });
+
+      expect(capturedKey).toBe('AIza-test-gemini');
+      expect(capturedBody.systemInstruction).toEqual({ parts: [{ text: 'Be concise.' }] });
+      expect(capturedBody.contents).toEqual([
+        { role: 'user', parts: [{ text: 'Hi' }] },
+        { role: 'model', parts: [{ text: 'Hello' }] },
+        { role: 'user', parts: [{ text: 'Explain fees.' }] },
+      ]);
+      expect(chatRes.success).toBe(true);
+      if (chatRes.success) {
+        expect(chatRes.content).toBe('Verifies mempool fee rate.');
+      }
+
+      const partials: string[] = [];
+      const streamRes = await client.streamChat({
+        apiKey: 'AIza-test-gemini',
+        model: 'gemini-2.5-flash',
+        endpointUrl: server.url,
+        messages: [{ role: 'user', content: 'Stream test' }],
+        onDelta: (_d, acc) => partials.push(acc),
+      });
+      expect(streamRes.success).toBe(true);
+      if (streamRes.success) {
+        expect(streamRes.content).toBe('Hello Gemini');
+        expect(streamRes.model).toBe('gemini-2.5-flash');
+      }
+      expect(partials.at(-1)).toBe('Hello Gemini');
+
+      const parser = createChatDeltaParser();
+      expect(
+        parser.push('data: {"candidates":[{"content":{"parts":[{"text":"Part 1"}]}}]}\n\n')
+      ).toBe('Part 1');
+      expect(parser.finish().content).toBe('Part 1');
+    } finally {
       await server.close();
     }
   });
