@@ -27,6 +27,9 @@ uuid = { version = "1", features = ["v4"] }
 aes-gcm = "0.10"
 rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.0"
