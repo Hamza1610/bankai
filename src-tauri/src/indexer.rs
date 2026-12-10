@@ -37,6 +37,7 @@ struct ExtractedEdge {
 
 fn detect_language(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_lowercase();
+    // TODO: This is just a simple list of files extensions detected, a prper file extention detection will be implemented soon.
     match ext.as_str() {
         "rs" => Some("rust"),
         "ts" | "tsx" => Some("typescript"),
@@ -50,6 +51,7 @@ fn detect_language(path: &Path) -> Option<&'static str> {
 }
 
 fn should_skip_index_dir(name: &str) -> bool {
+    // TODO: This is just a simple list of files and folders to be ignored when indexing, a prper update for managing these will be implemented soon
     matches!(
         name,
         ".git" | "node_modules" | "target" | "dist" | "build" | ".next" | "__pycache__" | ".venv"

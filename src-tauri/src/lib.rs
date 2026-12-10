@@ -24,7 +24,7 @@ use projects::{
     SearchMatch,
 };
 use pty::{PtyManager, PtySpawnInfo};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use vault::SecretVault;
 
 #[tauri::command]
@@ -484,6 +484,20 @@ async fn proxy_http_request(
 }
 
 #[tauri::command]
+async fn proxy_http_stream(
+    app: AppHandle,
+    clearance_store: State<'_, http_proxy::HostClearanceStore>,
+    request: http_proxy::HttpStreamProxyRequest,
+) -> Result<String, String> {
+    let event_name = format!("http-stream://{}", request.stream_id);
+    let proxy_req = request.into_proxy();
+    http_proxy::proxy_http_stream_impl(proxy_req, Some(clearance_store.inner()), move |chunk| {
+        let _ = app.emit(&event_name, chunk.to_string());
+    })
+    .await
+}
+
+#[tauri::command]
 async fn verify_host_in_browser(
     app: AppHandle,
     clearance_store: State<'_, http_proxy::HostClearanceStore>,
@@ -576,8 +590,18 @@ async fn play_native_wav_bytes(wav_bytes: Vec<u8>) -> Result<(), String> {
         .map_err(|e| format!("Native audio playback task failed: {e}"))?
 }
 
+#[tauri::command]
+fn log_voice_debug(message: String) {
+    eprintln!("[bankai-voice] {message}");
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -674,6 +698,7 @@ pub fn run() {
             get_local_data_stats,
             clear_local_history,
             proxy_http_request,
+            proxy_http_stream,
             verify_host_in_browser,
             get_voice_pack_status,
             download_voice_pack,
@@ -683,6 +708,7 @@ pub fn run() {
             stop_native_mic_capture,
             record_native_mic_sample,
             play_native_wav_bytes,
+            log_voice_debug,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

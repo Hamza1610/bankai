@@ -218,6 +218,152 @@ pub async fn proxy_http_request_impl(
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpStreamProxyRequest {
+    pub stream_id: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    pub body: Option<String>,
+    pub timeout_ms: Option<u64>,
+}
+
+impl HttpStreamProxyRequest {
+    pub fn into_proxy(self) -> HttpProxyRequest {
+        HttpProxyRequest {
+            method: self.method,
+            url: self.url,
+            headers: self.headers,
+            body: self.body,
+            timeout_ms: self.timeout_ms,
+        }
+    }
+}
+
+fn decode_utf8_chunks(pending: &mut Vec<u8>, incoming: &[u8], on_text: &mut impl FnMut(&str)) {
+    pending.extend_from_slice(incoming);
+    while !pending.is_empty() {
+        match std::str::from_utf8(pending) {
+            Ok(text) => {
+                if !text.is_empty() {
+                    on_text(text);
+                }
+                pending.clear();
+                break;
+            }
+            Err(err) => {
+                let valid = err.valid_up_to();
+                if valid > 0 {
+                    let text = std::str::from_utf8(&pending[..valid]).unwrap_or_default();
+                    if !text.is_empty() {
+                        on_text(text);
+                    }
+                    pending.drain(..valid);
+                }
+                if let Some(bad_len) = err.error_len() {
+                    on_text("\u{FFFD}");
+                    let drain_len = bad_len.min(pending.len());
+                    pending.drain(..drain_len);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Forwards an HTTP response body as it arrives so the AI partner can render tokens live.
+/// The desktop webview cannot stream third-party LLM responses itself because of CORS.
+pub async fn proxy_http_stream_impl(
+    req: HttpProxyRequest,
+    clearance_store: Option<&HostClearanceStore>,
+    mut on_chunk: impl FnMut(&str),
+) -> Result<String, String> {
+    let url = validate_http_proxy_url(&req.url)?;
+    let origin = HostClearanceStore::origin_key(&url);
+    let method = Method::from_str(&req.method.trim().to_ascii_uppercase())
+        .map_err(|e| format!("Invalid HTTP method \"{}\": {e}", req.method))?;
+
+    let timeout_ms = req.timeout_ms.unwrap_or(180_000).clamp(1_000, 300_000);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(timeout_ms))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    let clearance = clearance_store.and_then(|store| store.get(&origin));
+    let mut header_map = HeaderMap::new();
+    let mut has_user_agent = false;
+    for (k, v) in &req.headers {
+        let Ok(name) = HeaderName::from_str(k.trim()) else {
+            continue;
+        };
+        if name == USER_AGENT {
+            has_user_agent = true;
+        }
+        if let Ok(val) = HeaderValue::from_str(v) {
+            header_map.insert(name, val);
+        }
+    }
+    if let Some(ref c) = clearance {
+        if !header_map.contains_key(COOKIE) && !c.cookie_header.trim().is_empty() {
+            if let Ok(val) = HeaderValue::from_str(&c.cookie_header) {
+                header_map.insert(COOKIE, val);
+            }
+        }
+        if !has_user_agent && !c.user_agent.trim().is_empty() {
+            if let Ok(val) = HeaderValue::from_str(&c.user_agent) {
+                header_map.insert(USER_AGENT, val);
+                has_user_agent = true;
+            }
+        }
+    }
+    if !has_user_agent {
+        header_map.insert(USER_AGENT, HeaderValue::from_static("Bankai/0.1.0"));
+    }
+
+    let mut builder = client.request(method, url).headers(header_map);
+    if let Some(body) = req.body.clone() {
+        builder = builder.body(body);
+    }
+
+    let mut response = builder
+        .send()
+        .await
+        .map_err(|e| format!("HTTP request failed: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|_| String::new());
+        return Err(format!("HTTP {}: {body}", status.as_u16()));
+    }
+
+    let mut pending = Vec::new();
+    let mut full = String::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("Failed to read HTTP stream: {e}"))?
+    {
+        decode_utf8_chunks(&mut pending, &chunk, &mut |text| {
+            full.push_str(text);
+            on_chunk(text);
+        });
+    }
+    if !pending.is_empty() {
+        let tail = String::from_utf8_lossy(&pending).into_owned();
+        if !tail.is_empty() {
+            full.push_str(&tail);
+            on_chunk(&tail);
+        }
+    }
+    Ok(full)
+}
+
 pub async fn verify_host_in_browser_impl(
     app: AppHandle,
     store: HostClearanceStore,
@@ -502,6 +648,50 @@ mod tests {
         assert_eq!(challenge_resp.status, 403);
         assert!(store.get(&origin).is_none());
 
+        server_thread.join().expect("server thread join");
+    }
+
+    #[test]
+    fn streams_sse_body_chunks_in_order() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server_thread = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).expect("read request");
+            let req_text = String::from_utf8_lossy(&buf[..n]);
+            assert!(req_text.contains("POST /chat/completions HTTP/1.1"));
+            assert!(req_text.to_ascii_lowercase().contains("authorization: bearer sk-test"));
+
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" there\"}}]}\n\ndata: [DONE]\n\n";
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(reply.as_bytes()).expect("write reply");
+        });
+
+        let mut headers = HashMap::new();
+        headers.insert("Authorization".to_string(), "Bearer sk-test".to_string());
+        let mut seen = String::new();
+        let full = tauri::async_runtime::block_on(proxy_http_stream_impl(
+            HttpProxyRequest {
+                method: "POST".to_string(),
+                url: format!("http://127.0.0.1:{}/chat/completions", addr.port()),
+                headers,
+                body: Some("{\"stream\":true}".to_string()),
+                timeout_ms: Some(5_000),
+            },
+            None,
+            |chunk| seen.push_str(chunk),
+        ))
+        .expect("stream round trip");
+
+        assert!(full.contains("Hello"));
+        assert!(full.contains("there"));
+        assert_eq!(seen, full);
         server_thread.join().expect("server thread join");
     }
 }
