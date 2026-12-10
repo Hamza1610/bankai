@@ -34,6 +34,9 @@
   --accent-success: #10b981;
   --accent-warning: #f59e0b;
   --accent-error: #ef4444;
+  --alert-error-bg: rgba(76, 5, 25, 0.45);
+  --alert-error-border: rgba(159, 18, 57, 0.65);
+  --alert-error-text: #fecdd3;
 }
 
 :root[data-theme="light"] {
@@ -49,6 +52,10 @@
   --text-primary-rgb: 17 24 39;
   --text-secondary-rgb: 55 65 81;
   --text-muted-rgb: 100 116 139;
+
+  --alert-error-bg: #fef2f2;
+  --alert-error-border: #fca5a5;
+  --alert-error-text: #000000;
 }
 
 html {
@@ -67,6 +74,12 @@ body {
   overflow: hidden;
   height: 100vh;
   width: 100vw;
+}
+
+select,
+select option {
+  color: var(--text-primary);
+  background-color: var(--bg-editor);
 }
 
 /* Custom scrollbar for dark IDE */
