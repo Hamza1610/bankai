@@ -591,6 +591,20 @@ async fn play_native_wav_bytes(wav_bytes: Vec<u8>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn synthesize_piper_speech(app: AppHandle, text: String) -> Result<tauri::ipc::Response, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed locating app local data directory: {e}"))?;
+    let wav_bytes = tauri::async_runtime::spawn_blocking(move || {
+        voice_audio::synthesize_piper_wav_blocking(&dir, &text)
+    })
+    .await
+    .map_err(|e| format!("Piper TTS task failed: {e}"))??;
+    Ok(tauri::ipc::Response::new(wav_bytes))
+}
+
+#[tauri::command]
 fn log_voice_debug(message: String) {
     eprintln!("[bankai-voice] {message}");
 }
@@ -708,6 +722,7 @@ pub fn run() {
             stop_native_mic_capture,
             record_native_mic_sample,
             play_native_wav_bytes,
+            synthesize_piper_speech,
             log_voice_debug,
         ])
         .run(tauri::generate_context!())
