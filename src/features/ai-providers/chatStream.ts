@@ -12,6 +12,7 @@ interface ParsedPiece {
 
 function readModel(obj: Record<string, unknown>): string | undefined {
   if (typeof obj.model === 'string' && obj.model) return obj.model;
+  if (typeof obj.modelVersion === 'string' && obj.modelVersion) return obj.modelVersion;
   const message = obj.message;
   if (message && typeof message === 'object') {
     const nested = (message as { model?: unknown }).model;
@@ -42,12 +43,28 @@ function textFromBlocks(content: unknown): string {
     .join('\n');
 }
 
-/** Reads one SSE/NDJSON/JSON chat payload from OpenAI, Anthropic, Ollama, or a compatible server. */
+/** Reads one SSE/NDJSON/JSON chat payload from OpenAI, Anthropic, Gemini, Ollama, or a compatible server. */
 export function parseChatStreamObject(value: unknown): ParsedPiece | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const obj = value as Record<string, unknown>;
   const model = readModel(obj);
   const error = readError(obj);
+
+  const candidates = obj.candidates;
+  if (Array.isArray(candidates) && candidates[0] && typeof candidates[0] === 'object') {
+    const candidate = candidates[0] as Record<string, unknown>;
+    const content = candidate.content;
+    if (content && typeof content === 'object') {
+      const parts = (content as { parts?: unknown }).parts;
+      if (Array.isArray(parts)) {
+        const text = parts
+          .filter((p) => p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string')
+          .map((p) => (p as { text: string }).text)
+          .join('');
+        return { text, model, error };
+      }
+    }
+  }
 
   const choices = obj.choices;
   if (Array.isArray(choices) && choices[0] && typeof choices[0] === 'object') {
@@ -186,7 +203,11 @@ function mapStatusError(err: HttpStatusError, providerLabel: string): LlmChatRes
     message = trimmed.slice(0, 280);
   }
 
-  if (err.status === 401 || err.status === 403) {
+  if (
+    err.status === 401 ||
+    err.status === 403 ||
+    (err.status === 400 && /API_KEY_INVALID|API key not valid/i.test(err.body))
+  ) {
     return {
       success: false,
       error: {
