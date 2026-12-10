@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS git_accounts (
 
 CREATE TABLE IF NOT EXISTS llm_providers (
     id TEXT PRIMARY KEY,
-    provider TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'ollama', 'custom')),
+    provider TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'gemini', 'ollama', 'custom')),
     endpoint_url TEXT NOT NULL,
     selected_model TEXT NOT NULL,
     explanation_model TEXT NOT NULL,
