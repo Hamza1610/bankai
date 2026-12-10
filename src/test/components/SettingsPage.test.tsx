@@ -163,6 +163,37 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
 
       res.setHeader('Content-Type', 'application/json');
 
+      // Gemini /models endpoint
+      if (req.url === '/v1beta/models') {
+        if (req.headers['x-goog-api-key'] !== 'AIza-live-gemini-valid') {
+          res.statusCode = 400;
+          res.end(
+            JSON.stringify({
+              error: { message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] },
+            })
+          );
+          return;
+        }
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-2.5-flash',
+                displayName: 'Gemini 2.5 Flash',
+                supportedGenerationMethods: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-2.5-pro',
+                displayName: 'Gemini 2.5 Pro',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          })
+        );
+        return;
+      }
+
       // OpenAI /models endpoint
       if (req.url === '/v1/models') {
         if (req.headers.authorization !== 'Bearer sk-live-openai-valid') {
@@ -576,8 +607,8 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
       rootDir: '/home/user/.local/share/bankai/models/voice',
       totalBytes: 0,
       downloadedFiles: 0,
-      requiredFiles: 14,
-      missingFiles: ['kokoro/onnx/model_quantized.onnx'],
+      requiredFiles: 12,
+      missingFiles: ['piper/en_US-lessac-medium.onnx'],
       errorMessage: null,
     };
     let progressCb: ((ev: VoicePackProgressEvent) => void) | null = null;
@@ -595,10 +626,10 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
       }),
       downloadVoicePack: vi.fn().mockImplementation(async () => {
         progressCb?.({
-          currentFile: 'kokoro/onnx/model_quantized.onnx',
-          filesCompleted: 4,
-          totalFiles: 14,
-          bytesDownloaded: 88_000_000,
+          currentFile: 'piper/en_US-lessac-medium.onnx',
+          filesCompleted: 2,
+          totalFiles: 12,
+          bytesDownloaded: 63_000_000,
           totalBytes: 180_000_000,
           status: 'downloading',
         });
@@ -606,8 +637,8 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
           status: 'ready',
           rootDir: vpStatus.rootDir,
           totalBytes: 180 * 1024 * 1024,
-          downloadedFiles: 14,
-          requiredFiles: 14,
+          downloadedFiles: 12,
+          requiredFiles: 12,
           missingFiles: [],
           errorMessage: null,
         };
@@ -619,8 +650,8 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
           rootDir: vpStatus.rootDir,
           totalBytes: 0,
           downloadedFiles: 0,
-          requiredFiles: 14,
-          missingFiles: ['kokoro/onnx/model_quantized.onnx'],
+          requiredFiles: 12,
+          missingFiles: ['piper/en_US-lessac-medium.onnx'],
           errorMessage: null,
         };
       }),
@@ -649,10 +680,10 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download Voice Pack' }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Ready \(Kokoro-82M \+ Whisper · 180\.0 MB\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Ready \(Piper \+ Whisper · 180\.0 MB\)/i)).toBeInTheDocument();
     });
     expect(onVoicePackStatusChange).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'ready', downloadedFiles: 14 })
+      expect.objectContaining({ status: 'ready', downloadedFiles: 12 })
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove pack' }));
@@ -718,6 +749,78 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Active LLM switched to ollama \(qwen2\.5-coder:7b\)/i)).toBeInTheDocument();
+    });
+  });
+
+  it('verifies and saves Google (Gemini) models against live /v1beta/models endpoint', async () => {
+    const { service, calls } = createMemorySettingsService();
+    render(<SettingsHarness initialTab="llm" service={service} />);
+
+    const geminiHeading = screen.getByRole('heading', { name: 'Google (Gemini)' });
+    const geminiCard = geminiHeading.closest('div')?.parentElement as HTMLElement;
+    fireEvent.click(within(geminiCard).getByRole('button', { name: 'Add' }));
+
+    const dialog = screen.getByRole('dialog', { name: /Configure LLM Provider/i });
+    fireEvent.change(within(dialog).getByLabelText(/^Endpoint URL$/i), {
+      target: { value: `${baseUrl}/v1beta` },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^API Key$/i), {
+      target: { value: 'AIza-live-gemini-valid' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Verify & Fetch Models/i }));
+
+    const modelSelect = await within(dialog).findByLabelText(/Select verified LLM model/i);
+    expect(within(modelSelect).getByRole('option', { name: /Gemini 2\.5 Flash/i })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(calls.saveLlm).toHaveLength(1);
+      expect(calls.saveLlm[0].record.provider).toBe('gemini');
+      expect(calls.saveLlm[0].record.selectedModel).toBe('gemini-2.5-flash');
+    });
+  });
+
+  it('auto-verifies on direct Save in Configure Gemini modal and renders black error text in light theme', async () => {
+    const lightPrefs: AppPreferencesRecord = {
+      ...DEFAULT_APP_PREFERENCES,
+      theme: 'light',
+    };
+    const { service, calls } = createMemorySettingsService({ prefs: lightPrefs });
+    render(<SettingsHarness initialTab="llm" service={service} initialPrefs={lightPrefs} />);
+
+    const geminiHeading = screen.getByRole('heading', { name: 'Google (Gemini)' });
+    const geminiCard = geminiHeading.closest('div')?.parentElement as HTMLElement;
+    fireEvent.click(within(geminiCard).getByRole('button', { name: 'Add' }));
+
+    const dialog = screen.getByRole('dialog', { name: /Configure LLM Provider/i });
+    fireEvent.change(within(dialog).getByLabelText(/^Endpoint URL$/i), {
+      target: { value: `${baseUrl}/v1beta` },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^API Key$/i), {
+      target: { value: 'AIza-wrong-key' },
+    });
+
+    // Click Save directly without clicking Verify first -> displays readable black error in light theme
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save$/i }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.className).toContain('text-black');
+
+    // Fix key, verify dropdown has dark text in light theme, and test Save
+    fireEvent.change(within(dialog).getByLabelText(/^API Key$/i), {
+      target: { value: 'AIza-live-gemini-valid' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Verify & Fetch Models/i }));
+    const modelSelect = await within(dialog).findByLabelText(/Select verified LLM model/i);
+    expect(modelSelect.className).toContain('text-black');
+    expect(modelSelect.className).toContain('appearance-none');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(calls.saveLlm).toHaveLength(1);
+      expect(calls.saveLlm[0].record.provider).toBe('gemini');
+      expect(calls.saveLlm[0].record.selectedModel).toBe('gemini-2.5-flash');
+      expect(screen.queryByRole('dialog', { name: /Configure LLM Provider/i })).not.toBeInTheDocument();
     });
   });
 });
