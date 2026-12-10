@@ -6,7 +6,7 @@
  * drops in downloaded Kokoro-82M ONNX + Whisper engines without changing callers.
  */
 
-export type TtsEngineId = 'kokoro-local' | 'browser-speech';
+export type TtsEngineId = 'piper-local' | 'browser-speech';
 export type SttEngineId = 'whisper-local' | 'browser-speech';
 
 export interface EnumeratedAudioDevices {
