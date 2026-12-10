@@ -517,4 +517,153 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
       await server.close();
     }
   });
+
+  it('runs multi-hop coordinator tools, surfaces background subagent jobs, and supports Stop cancellation', async () => {
+    let requestNum = 0;
+    const server = await startMockLlmEndpoint((parsed) => {
+      requestNum += 1;
+      const messages = parsed.messages as Array<{ role: string; content: string }>;
+      // Background subagent summarizer prompt starts with "You are a read-only explorer subagent."
+      if (messages[0]?.content?.includes('read-only explorer subagent')) {
+        return 'Checked src/validation.cpp:1-2 safely.';
+      }
+      if (requestNum === 1) {
+        return [
+          'Checking the file first.',
+          '<bankai_tool>{"tool":"read_file","args":{"path":"src/validation.cpp","startLine":1,"endLine":4}}</bankai_tool>',
+          '<bankai_tool>{"tool":"dispatch_subagent","args":{"role":"explorer","task":"Audit package fee edge cases","targetPath":"src/validation.cpp"}}</bankai_tool>',
+        ].join('\n');
+      }
+      return [
+        'Verified fee loop from file.',
+        '<bankai_action>{"type":"highlight_range","path":"src/validation.cpp","startLine":2,"endLine":4}</bankai_action>',
+      ].join('\n');
+    });
+
+    const onOpenAndHighlight = vi.fn();
+    const baseService = createMinimalAiService();
+    const toolService: AiPartnerService = {
+      ...baseService,
+      readWorkspaceFile: vi.fn(async () => sampleCode),
+    };
+
+    try {
+      render(
+        <AiPartnerPanel
+          project={makeProject()}
+          profile={makeStrictProfile()}
+          llmConfig={{
+            provider: 'custom',
+            endpointUrl: server.url,
+            apiKey: 'local-key',
+            selectedModel: 'deepseek-r1',
+            explanationModel: 'deepseek-r1',
+            voicePartnerMode: 'Speech bridge',
+            voiceSupported: false,
+          }}
+          fileTree={sampleTree}
+          openTabs={[]}
+          activeFile={null}
+          highlightRange={null}
+          onOpenAndHighlight={onOpenAndHighlight}
+          onOpenSettings={() => {}}
+          onCollapsePanel={() => {}}
+          service={toolService}
+        />
+      );
+
+      fireEvent.change(screen.getByPlaceholderText(/Ask about code or an issue/i), {
+        target: { value: 'Verify package fee implementation' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Verified fee loop from file.')).toBeInTheDocument();
+      });
+
+      expect(toolService.readWorkspaceFile).toHaveBeenCalledWith(
+        '/tmp/bitcoin',
+        'src/validation.cpp'
+      );
+      expect(onOpenAndHighlight).toHaveBeenCalledWith('src/validation.cpp', 2, 4);
+      await waitFor(() => {
+        expect(screen.getByText(/Background Agents \(1\)/i)).toBeInTheDocument();
+      });
+
+      // Expand background agent inbox tray and inspect job details
+      fireEvent.click(screen.getByRole('button', { name: /Background Agents \(1\)/i }));
+      expect(screen.getByText(/Audit package fee edge cases/i)).toBeInTheDocument();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('cancels an in-flight coordinator turn cleanly when Stop is clicked', async () => {
+    let releaseResponse: () => void = () => {};
+    const server = http.createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      releaseResponse = () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            model: 'deepseek-r1',
+            choices: [{ message: { content: 'Should not appear after stop.' } }],
+          })
+        );
+      };
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address() as { port: number };
+
+    try {
+      render(
+        <AiPartnerPanel
+          project={makeProject()}
+          profile={makeStrictProfile()}
+          llmConfig={{
+            provider: 'custom',
+            endpointUrl: `http://127.0.0.1:${address.port}/v1`,
+            apiKey: 'local-key',
+            selectedModel: 'deepseek-r1',
+            explanationModel: 'deepseek-r1',
+            voicePartnerMode: 'Speech bridge',
+            voiceSupported: false,
+          }}
+          fileTree={sampleTree}
+          openTabs={[]}
+          activeFile={null}
+          highlightRange={null}
+          onOpenAndHighlight={() => {}}
+          onOpenSettings={() => {}}
+          onCollapsePanel={() => {}}
+          service={createMinimalAiService()}
+        />
+      );
+
+      fireEvent.change(screen.getByPlaceholderText(/Ask about code or an issue/i), {
+        target: { value: 'Hang until stopped' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+      const stopBtn = await screen.findByRole('button', { name: 'Stop generation' });
+      fireEvent.click(stopBtn);
+
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Stop generation' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+      });
+
+      releaseResponse();
+      expect(screen.queryByText('Should not appear after stop.')).not.toBeInTheDocument();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
