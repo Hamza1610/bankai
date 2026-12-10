@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -316,6 +317,102 @@ pub fn play_native_wav_bytes_blocking(wav_bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn synthesize_piper_wav_blocking(
+    base_local_data_dir: &Path,
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("Cannot synthesize empty speech text.".to_string());
+    }
+
+    let voice_root = crate::voice_models::voice_pack_root(base_local_data_dir);
+    let piper_dir = voice_root.join("piper");
+    let piper_bin = voice_root.join(crate::voice_models::PIPER_BINARY_REL_PATH);
+    let model_path = piper_dir.join("en_US-lessac-medium.onnx");
+    let config_path = piper_dir.join("en_US-lessac-medium.onnx.json");
+
+    if !piper_bin.is_file() || !model_path.is_file() || !config_path.is_file() {
+        return Err(
+            "Piper neural voice assets are incomplete or missing. Download or repair the Voice Pack in Settings first."
+                .to_string(),
+        );
+    }
+
+    let wav_out_path = std::env::temp_dir().join(format!(
+        "bankai-piper-{}.wav",
+        uuid::Uuid::new_v4()
+    ));
+
+    let mut cmd = Command::new(&piper_bin);
+    cmd.current_dir(&piper_dir)
+        .arg("--model")
+        .arg(&model_path)
+        .arg("--config")
+        .arg(&config_path)
+        .arg("--output_file")
+        .arg(&wav_out_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    #[cfg(unix)]
+    {
+        let existing_ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        let next_ld = if existing_ld.is_empty() {
+            piper_dir.to_string_lossy().to_string()
+        } else {
+            format!("{}:{existing_ld}", piper_dir.display())
+        };
+        cmd.env("LD_LIBRARY_PATH", next_ld);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| {
+        let _ = std::fs::remove_file(&wav_out_path);
+        format!("Failed launching Piper TTS binary ({}): {e}", piper_bin.display())
+    })?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = format!("{clean}\n");
+        if let Err(e) = stdin.write_all(input.as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&wav_out_path);
+            return Err(format!("Failed sending text to Piper stdin: {e}"));
+        }
+    }
+
+    let output = child.wait_with_output().map_err(|e| {
+        let _ = std::fs::remove_file(&wav_out_path);
+        format!("Failed waiting for Piper synthesis: {e}")
+    })?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&wav_out_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Piper TTS failed: {}", stderr.trim()));
+    }
+
+    let wav_bytes = std::fs::read(&wav_out_path).map_err(|e| {
+        let _ = std::fs::remove_file(&wav_out_path);
+        format!("Failed reading synthesized Piper WAV output: {e}")
+    });
+    let _ = std::fs::remove_file(&wav_out_path);
+
+    let wav_bytes = wav_bytes?;
+    if wav_bytes.len() < 44 {
+        return Err("Piper produced an empty or invalid WAV output.".to_string());
+    }
+    Ok(wav_bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +440,17 @@ mod tests {
         assert_eq!(&wav[12..16], b"fmt ");
         assert_eq!(&wav[36..40], b"data");
         assert_eq!(wav.len(), 44 + samples.len() * 2);
+    }
+
+    #[test]
+    fn piper_synthesis_rejects_empty_text_or_missing_assets_cleanly() {
+        let base = std::env::temp_dir().join(format!("bankai-piper-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+
+        assert!(synthesize_piper_wav_blocking(&base, "   ").is_err());
+        let missing_err = synthesize_piper_wav_blocking(&base, "Hello Bankai").unwrap_err();
+        assert!(missing_err.contains("incomplete or missing"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
