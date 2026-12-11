@@ -1,8 +1,8 @@
 [package]
 name = "bankai"
-version = "0.1.0"
+version = "1.0.0"
 description = "Bankai - Open Source Contribution Environment"
-authors = ["Bankai Contributors"]
+authors = ["Muhammad Hamza <hamza.00dev1@gmail.com>"]
 edition = "2021"
 rust-version = "1.75.0"
 
