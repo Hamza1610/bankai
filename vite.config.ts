@@ -11,6 +11,18 @@ function serveLocalOrtWasmPlugin(): Plugin {
 
   return {
     name: "bankai-local-ort-wasm",
+    resolveId(id, importer) {
+      if (importer && importer.includes("kokoro-js") && (id === "fs/promises" || id === "path")) {
+        return `\0virtual:kokoro-${id}`;
+      }
+      return null;
+    },
+    load(id) {
+      if (id === "\0virtual:kokoro-fs/promises" || id === "\0virtual:kokoro-path") {
+        return "export default {};";
+      }
+      return null;
+    },
     configureServer(server) {
       server.middlewares.use("/ort", (req, res, next) => {
         const cleanRel = (req.url || "").split("?")[0].replace(/^\/+/, "");
@@ -68,7 +80,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "kokoro-js": path.resolve(__dirname, "./node_modules/kokoro-js/dist/kokoro.web.js"),
+      "kokoro-js": path.resolve(__dirname, "./node_modules/kokoro-js/dist/kokoro.js"),
     },
   },
   optimizeDeps: {
