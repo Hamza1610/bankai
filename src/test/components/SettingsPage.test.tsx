@@ -519,6 +519,11 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
     await waitFor(() => {
       expect(calls.savePrefs.some((p) => p.interfaceDensity === 'compact')).toBe(true);
     });
+
+    fireEvent.click(screen.getByRole('button', { name: '90%' }));
+    expect(localStorage.getItem('bankai.uiScale')).toBe('0.9');
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    localStorage.removeItem('bankai.uiScale');
   });
 
   it('filters, rebinds, and resets Keybindings', async () => {
