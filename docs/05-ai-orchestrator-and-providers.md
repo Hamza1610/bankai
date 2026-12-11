@@ -25,7 +25,7 @@ All 5 supported providers implement `ILlmProviderClient` (`src/features/ai-provi
 1. **System Role & Persona Instructions**: `teach`, `critical`, or `peer`.
 2. **Contribution Policy Guardrails**: Injects `strict` / `standard` / `permissive` constraints plus `INVIOLABLE HUMAN AUTHORSHIP INVARIANT`.
 3. **Real-Time Synchronization Tags (`actions.ts`)**: Instructs the model to emit `<bankai_action>` tags (`open_file`, `scroll_to_line`, `highlight_range`) or clickable `path:line` references. During token streaming, `hideIncompleteActionMarkup` masks partial tags, `parseWorkspaceActions` extracts completed actions, and `validateWorkspaceAction` verifies every path against indexed files and clamps line numbers to real file bounds before highlighting `#4066b3` in `CodeEditor.tsx`.
-4. **Live Context Slots**: Relevant indexed symbols (`queryIndexedSymbols`), call-site edges (`getSymbolReferences`), up to 140 numbered lines of `activeFile`, user-attached `+ Context` chips, and unacknowledged `<subagent_result>` summaries.
+4. **Live Context Slots**: Relevant indexed symbols (`queryIndexedSymbols`), call-site edges (`getSymbolReferences`), up to 140 numbered lines of `activeFile`, user-attached `+ Add file` chips (workspace files, external reference files, selections, diffs, or symbols), and unacknowledged `<subagent_result>` summaries.
 
 ---
 
@@ -67,6 +67,7 @@ sequenceDiagram
 - `query_symbols` / `get_symbol_references`: Queries the SQLite symbol index and call-site graph.
 - `git_status` / `git_diff`: Inspects working tree changes and unified file diffs (`gitFileDiff`, capped at 4000 chars).
 - `dispatch_subagent`: Spawns an asynchronous read-only background job without blocking the interactive Coordinator response or voice conversation.
+- `mcp_call`: Invokes an external `stdio` or `http` MCP tool via `mcp.rs`, gated strictly behind [`evaluateToolPermission`](../src/features/policy/policyEngine.ts) (blocked under `strict` tier and configurable per-tool in `PolicyEditorModal.tsx`).
 
 ---
 
