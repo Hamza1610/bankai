@@ -9,6 +9,8 @@ use uuid::Uuid;
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_preferences.sql");
 const MIGRATION_003: &str = include_str!("../migrations/003_gemini_provider.sql");
+const MIGRATION_004: &str = include_str!("../migrations/004_layout_dimensions.sql");
+const MIGRATION_005: &str = include_str!("../migrations/005_mcp_servers.sql");
 
 pub fn current_time_ms() -> i64 {
     SystemTime::now()
@@ -126,6 +128,12 @@ pub struct WorkspaceLayoutRecord {
     pub bottom_panel_open: bool,
     pub active_bottom_tab: String,
     pub active_chat_session_id: Option<String>,
+    #[serde(default)]
+    pub sidebar_width_px: Option<i64>,
+    #[serde(default)]
+    pub ai_panel_width_px: Option<i64>,
+    #[serde(default)]
+    pub bottom_panel_height_px: Option<i64>,
     pub updated_at: i64,
 }
 
@@ -220,6 +228,18 @@ pub struct LocalDataStatsRecord {
     pub indexed_symbol_count: i64,
     pub chat_session_count: i64,
     pub chat_message_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerRecord {
+    pub id: String,
+    pub name: String,
+    pub transport: String,
+    pub command_or_url: String,
+    pub args_json: String,
+    pub enabled: bool,
+    pub created_at: i64,
 }
 
 #[derive(Clone)]
@@ -331,6 +351,53 @@ impl Database {
                 params!["003_gemini_provider", current_time_ms()],
             )
             .map_err(|e| format!("Failed to record 003_gemini_provider migration: {e}"))?;
+        }
+
+        let m004_applied: Option<String> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = '004_layout_dimensions'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check 004_layout_dimensions migration: {e}"))?;
+
+        if m004_applied.is_none() {
+            let has_workspace_layout: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_layout'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or(false);
+            if has_workspace_layout {
+                conn.execute_batch(MIGRATION_004)
+                    .map_err(|e| format!("Failed to apply 004_layout_dimensions migration: {e}"))?;
+            }
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params!["004_layout_dimensions", current_time_ms()],
+            )
+            .map_err(|e| format!("Failed to record 004_layout_dimensions migration: {e}"))?;
+        }
+
+        let m005_applied: Option<String> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = '005_mcp_servers'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check 005_mcp_servers migration: {e}"))?;
+
+        if m005_applied.is_none() {
+            conn.execute_batch(MIGRATION_005)
+                .map_err(|e| format!("Failed to apply 005_mcp_servers migration: {e}"))?;
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params!["005_mcp_servers", current_time_ms()],
+            )
+            .map_err(|e| format!("Failed to record 005_mcp_servers migration: {e}"))?;
         }
 
         Ok(())
@@ -876,8 +943,9 @@ impl Database {
             conn.execute(
                 "INSERT INTO workspace_layout (
                     project_id, active_sidebar_tab, sidebar_open, ai_panel_open,
-                    bottom_panel_open, active_bottom_tab, active_chat_session_id, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    bottom_panel_open, active_bottom_tab, active_chat_session_id,
+                    sidebar_width_px, ai_panel_width_px, bottom_panel_height_px, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                 ON CONFLICT(project_id) DO UPDATE SET
                     active_sidebar_tab = excluded.active_sidebar_tab,
                     sidebar_open = excluded.sidebar_open,
@@ -885,6 +953,9 @@ impl Database {
                     bottom_panel_open = excluded.bottom_panel_open,
                     active_bottom_tab = excluded.active_bottom_tab,
                     active_chat_session_id = excluded.active_chat_session_id,
+                    sidebar_width_px = COALESCE(excluded.sidebar_width_px, workspace_layout.sidebar_width_px),
+                    ai_panel_width_px = COALESCE(excluded.ai_panel_width_px, workspace_layout.ai_panel_width_px),
+                    bottom_panel_height_px = COALESCE(excluded.bottom_panel_height_px, workspace_layout.bottom_panel_height_px),
                     updated_at = excluded.updated_at",
                 params![
                     layout.project_id,
@@ -894,6 +965,9 @@ impl Database {
                     layout.bottom_panel_open as i64,
                     layout.active_bottom_tab,
                     layout.active_chat_session_id,
+                    layout.sidebar_width_px,
+                    layout.ai_panel_width_px,
+                    layout.bottom_panel_height_px,
                     current_time_ms()
                 ],
             )
@@ -909,7 +983,8 @@ impl Database {
         self.with_conn(|conn| {
             conn.query_row(
                 "SELECT project_id, active_sidebar_tab, sidebar_open, ai_panel_open,
-                        bottom_panel_open, active_bottom_tab, active_chat_session_id, updated_at
+                        bottom_panel_open, active_bottom_tab, active_chat_session_id,
+                        sidebar_width_px, ai_panel_width_px, bottom_panel_height_px, updated_at
                  FROM workspace_layout WHERE project_id = ?1",
                 params![project_id],
                 |row| {
@@ -921,7 +996,10 @@ impl Database {
                         bottom_panel_open: row.get::<_, i64>(4)? != 0,
                         active_bottom_tab: row.get(5)?,
                         active_chat_session_id: row.get(6)?,
-                        updated_at: row.get(7)?,
+                        sidebar_width_px: row.get(7)?,
+                        ai_panel_width_px: row.get(8)?,
+                        bottom_panel_height_px: row.get(9)?,
+                        updated_at: row.get(10)?,
                     })
                 },
             )
@@ -1492,6 +1570,21 @@ impl Database {
         })
     }
 
+    pub fn get_contributor_signal_counts(&self) -> Result<(i64, i64, i64, i64), String> {
+        self.with_conn(|conn| {
+            let count_table = |sql: &str| -> Result<i64, String> {
+                conn.query_row(sql, [], |r| r.get(0))
+                    .map_err(|e| format!("Failed counting progression signals: {e}"))
+            };
+            Ok((
+                count_table("SELECT COUNT(*) FROM projects")?,
+                count_table("SELECT COUNT(*) FROM chat_messages WHERE role = 'user'")?,
+                count_table("SELECT COUNT(*) FROM test_runs WHERE status = 'passed'")?,
+                count_table("SELECT COUNT(*) FROM activities WHERE event_type = 'commit_reviewed'")?,
+            ))
+        })
+    }
+
     pub fn clear_local_history(&self) -> Result<(), String> {
         self.with_conn(|conn| {
             let tx = conn
@@ -1511,6 +1604,109 @@ impl Database {
                 .map_err(|e| format!("Failed resetting project symbol count: {e}"))?;
             tx.commit()
                 .map_err(|e| format!("Failed committing clear_local_history: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn save_mcp_server(
+        &self,
+        name: &str,
+        transport: &str,
+        command_or_url: &str,
+        args_json: &str,
+    ) -> Result<McpServerRecord, String> {
+        let now = current_time_ms();
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err("MCP server name is required.".to_string());
+        }
+        self.with_conn(|conn| {
+            let existing_id: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM mcp_servers WHERE name = ?1",
+                    params![trimmed_name],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("Failed querying mcp_servers: {e}"))?;
+
+            let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            conn.execute(
+                "INSERT INTO mcp_servers (
+                    id, name, transport, command_or_url, args_json, enabled, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)
+                ON CONFLICT(name) DO UPDATE SET
+                    transport = excluded.transport,
+                    command_or_url = excluded.command_or_url,
+                    args_json = excluded.args_json",
+                params![id, trimmed_name, transport, command_or_url.trim(), args_json, now],
+            )
+            .map_err(|e| format!("Failed saving MCP server: {e}"))?;
+
+            conn.query_row(
+                "SELECT id, name, transport, command_or_url, args_json, enabled, created_at
+                 FROM mcp_servers WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(McpServerRecord {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        transport: row.get(2)?,
+                        command_or_url: row.get(3)?,
+                        args_json: row.get(4)?,
+                        enabled: row.get::<_, i64>(5)? != 0,
+                        created_at: row.get(6)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("Failed reading saved MCP server: {e}"))
+        })
+    }
+
+    pub fn list_mcp_servers(&self) -> Result<Vec<McpServerRecord>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, name, transport, command_or_url, args_json, enabled, created_at
+                     FROM mcp_servers ORDER BY created_at DESC",
+                )
+                .map_err(|e| format!("Failed preparing mcp_servers query: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(McpServerRecord {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        transport: row.get(2)?,
+                        command_or_url: row.get(3)?,
+                        args_json: row.get(4)?,
+                        enabled: row.get::<_, i64>(5)? != 0,
+                        created_at: row.get(6)?,
+                    })
+                })
+                .map_err(|e| format!("Failed listing mcp_servers: {e}"))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| format!("Failed reading mcp_server row: {e}"))?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn toggle_mcp_server(&self, id: &str, enabled: bool) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE mcp_servers SET enabled = ?1 WHERE id = ?2",
+                params![enabled as i64, id],
+            )
+            .map_err(|e| format!("Failed toggling MCP server: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_mcp_server(&self, id: &str) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM mcp_servers WHERE id = ?1", params![id])
+                .map_err(|e| format!("Failed deleting MCP server: {e}"))?;
             Ok(())
         })
     }
@@ -1717,5 +1913,55 @@ mod tests {
             .expect("save gemini after migration");
         assert_eq!(upgraded_gemini.selected_model, "gemini-2.5-pro");
         assert_eq!(legacy_db.list_llm_providers().expect("list").len(), 2);
+    }
+
+    #[test]
+    fn persists_workspace_layout_dimensions_in_sqlite() {
+        let db = Database::open_in_memory().expect("db");
+        let proj = db
+            .upsert_project("bankai", "/tmp/bankai", None, None, false, None)
+            .expect("project");
+
+        db.save_workspace_layout(WorkspaceLayoutRecord {
+            project_id: proj.id.clone(),
+            active_sidebar_tab: "testing".into(),
+            sidebar_open: true,
+            ai_panel_open: true,
+            bottom_panel_open: false,
+            active_bottom_tab: "output".into(),
+            active_chat_session_id: None,
+            sidebar_width_px: Some(312),
+            ai_panel_width_px: Some(420),
+            bottom_panel_height_px: Some(260),
+            updated_at: current_time_ms(),
+        })
+        .expect("save layout");
+
+        let loaded = db
+            .get_workspace_layout(&proj.id)
+            .expect("query layout")
+            .expect("layout exists");
+        assert_eq!(loaded.active_sidebar_tab, "testing");
+        assert!(!loaded.bottom_panel_open);
+        assert_eq!(loaded.sidebar_width_px, Some(312));
+        assert_eq!(loaded.ai_panel_width_px, Some(420));
+        assert_eq!(loaded.bottom_panel_height_px, Some(260));
+    }
+
+    #[test]
+    fn persists_and_toggles_mcp_servers_cleanly() {
+        let db = Database::open_in_memory().expect("db");
+        let srv = db
+            .save_mcp_server("github-mcp", "http", "http://127.0.0.1:8080/mcp", "[]")
+            .expect("save mcp");
+        assert!(srv.enabled);
+
+        db.toggle_mcp_server(&srv.id, false).expect("toggle");
+        let list = db.list_mcp_servers().expect("list");
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].enabled);
+
+        db.delete_mcp_server(&srv.id).expect("delete");
+        assert!(db.list_mcp_servers().unwrap().is_empty());
     }
 }
