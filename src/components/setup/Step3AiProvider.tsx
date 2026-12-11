@@ -203,7 +203,8 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
   const currentSelectedModel = selectedModels[selectedProvider];
 
   return (
-    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="h-screen w-full overflow-y-auto overflow-x-hidden bg-app-bg text-text-primary px-6 sm:px-10 md:px-14 lg:px-20 py-5 md:py-7 select-none">
+      <div className="min-h-full w-full flex flex-col justify-between">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
@@ -228,7 +229,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
       <div className="w-full my-auto py-4">
         {/* Title Block */}
         <div className="mb-8">
-          <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold text-text-primary tracking-tight mb-2">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-text-primary tracking-tight mb-2">
             Add LLM Provider
           </h1>
           <p className="text-base sm:text-lg text-text-secondary">
@@ -498,6 +499,7 @@ export const Step3AiProvider: React.FC<Step3Props> = ({
             <span className="text-sm font-medium text-text-muted">Workspace</span>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );
