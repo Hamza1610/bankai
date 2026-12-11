@@ -145,6 +145,73 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
         expect(res.error.code).toBe('NETWORK_ERROR');
       }
     });
+
+    it('lists accessible repositories from /user/repos over HTTP', async () => {
+      let authHeader: string | undefined;
+      let requestUrl: string | undefined;
+
+      const server = await startLocalForgeServer((req, res) => {
+        authHeader = req.headers.authorization;
+        requestUrl = req.url;
+        if (req.url === '/user/repos?sort=updated&per_page=30') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify([
+              {
+                id: 101,
+                full_name: 'octocat/bankai-core',
+                clone_url: 'https://github.com/octocat/bankai-core.git',
+                default_branch: 'main',
+                private: false,
+                description: 'AI pair programmer',
+                updated_at: '2026-12-10T10:00:00Z',
+              },
+              {
+                id: 102,
+                full_name: 'octocat/secret-notes',
+                clone_url: 'https://github.com/octocat/secret-notes.git',
+                default_branch: 'dev',
+                private: true,
+                description: null,
+              },
+            ])
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const repos = await client.listAccessibleRepos('ghp_repo_token', server.url);
+        expect(authHeader).toBe('Bearer ghp_repo_token');
+        expect(requestUrl).toBe('/user/repos?sort=updated&per_page=30');
+        expect(repos).toEqual([
+          {
+            id: '101',
+            fullName: 'octocat/bankai-core',
+            cloneUrl: 'https://github.com/octocat/bankai-core.git',
+            defaultBranch: 'main',
+            isPrivate: false,
+            description: 'AI pair programmer',
+            updatedAt: '2026-12-10T10:00:00Z',
+            provider: 'github',
+          },
+          {
+            id: '102',
+            fullName: 'octocat/secret-notes',
+            cloneUrl: 'https://github.com/octocat/secret-notes.git',
+            defaultBranch: 'dev',
+            isPrivate: true,
+            description: undefined,
+            updatedAt: undefined,
+            provider: 'github',
+          },
+        ]);
+      } finally {
+        await server.close();
+      }
+    });
   });
 
   describe('GitLabClient (Real HTTP)', () => {
@@ -237,6 +304,52 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
       expect(res.isValid).toBe(false);
       if (!res.isValid) {
         expect(res.error.code).toBe('NETWORK_ERROR');
+      }
+    });
+
+    it('lists accessible membership projects from /api/v4/projects over HTTP', async () => {
+      let privateTokenHeader: string | string[] | undefined;
+
+      const server = await startLocalForgeServer((req, res) => {
+        privateTokenHeader = req.headers['private-token'];
+        if (req.url === '/api/v4/projects?membership=true&order_by=last_activity_at&per_page=30') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify([
+              {
+                id: 55,
+                path_with_namespace: 'team/payments-api',
+                http_url_to_repo: 'https://gitlab.example.org/team/payments-api.git',
+                default_branch: 'main',
+                visibility: 'private',
+                description: 'Internal payments service',
+                last_activity_at: '2026-12-11T09:00:00Z',
+              },
+            ])
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const repos = await client.listAccessibleRepos('glpat_repos', server.url);
+        expect(privateTokenHeader).toBe('glpat_repos');
+        expect(repos).toEqual([
+          {
+            id: '55',
+            fullName: 'team/payments-api',
+            cloneUrl: 'https://gitlab.example.org/team/payments-api.git',
+            defaultBranch: 'main',
+            isPrivate: true,
+            description: 'Internal payments service',
+            updatedAt: '2026-12-11T09:00:00Z',
+            provider: 'gitlab',
+          },
+        ]);
+      } finally {
+        await server.close();
       }
     });
   });
@@ -361,6 +474,52 @@ describe('Git Forge Providers (Real HTTP Socket Tests)', () => {
       expect(res.isValid).toBe(false);
       if (!res.isValid) {
         expect(res.error.code).toBe('NETWORK_ERROR');
+      }
+    });
+
+    it('lists accessible repositories from /api/v1/user/repos over HTTP', async () => {
+      let authHeader: string | undefined;
+
+      const server = await startLocalForgeServer((req, res) => {
+        authHeader = req.headers.authorization;
+        if (req.url === '/api/v1/user/repos?limit=30') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify([
+              {
+                id: 9,
+                full_name: 'forgejo_user/mesh-node',
+                clone_url: 'https://codeberg.org/forgejo_user/mesh-node.git',
+                default_branch: 'trunk',
+                private: false,
+                description: 'P2P mesh daemon',
+                updated_at: '2026-12-09T12:30:00Z',
+              },
+            ])
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const repos = await client.listAccessibleRepos('forgejo_pat', server.url);
+        expect(authHeader).toBe('token forgejo_pat');
+        expect(repos).toEqual([
+          {
+            id: '9',
+            fullName: 'forgejo_user/mesh-node',
+            cloneUrl: 'https://codeberg.org/forgejo_user/mesh-node.git',
+            defaultBranch: 'trunk',
+            isPrivate: false,
+            description: 'P2P mesh daemon',
+            updatedAt: '2026-12-09T12:30:00Z',
+            provider: 'forgejo',
+          },
+        ]);
+      } finally {
+        await server.close();
       }
     });
   });
