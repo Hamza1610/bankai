@@ -1,10 +1,12 @@
 import type { ILlmProviderClient, LlmChatMessage, LlmChatResult } from '@/features/ai-providers';
 import type {
+  ContributionProfileRecord,
   GitStatusEntry,
   IndexedSymbolRecord,
   SearchMatch,
   SymbolEdgeRecord,
 } from '@/features/backend/types';
+import { evaluateToolPermission, parsePolicyRules } from '@/features/policy/policyEngine';
 import type { OpenEditorTab } from '@/features/workspace/types';
 import {
   hideIncompleteActionMarkup,
@@ -20,7 +22,8 @@ export type CoordinatorToolName =
   | 'get_symbol_references'
   | 'git_status'
   | 'git_diff'
-  | 'dispatch_subagent';
+  | 'dispatch_subagent'
+  | 'mcp_call';
 
 export interface ToolCallDirective {
   tool: CoordinatorToolName;
@@ -37,6 +40,7 @@ export interface ToolExecutionRecord {
 export interface ToolRuntimeContext {
   projectId: string;
   projectRoot: string;
+  profile?: ContributionProfileRecord | null;
   knownFiles: string[];
   openTabs: OpenEditorTab[];
   readWorkspaceFile?: (projectRoot: string, relativePath: string) => Promise<string>;
@@ -46,6 +50,7 @@ export interface ToolRuntimeContext {
   gitWorkspaceStatus?: (projectRoot: string) => Promise<GitStatusEntry[]>;
   gitFileDiff: (projectRoot: string, relativePath: string) => Promise<string>;
   onDispatchSubagent?: (role: 'explorer' | 'reviewer' | 'symbol-tracer', task: string, targetPath?: string) => string;
+  callMcpTool?: (serverName: string, toolName: string, argumentsJson: string) => Promise<string>;
 }
 
 export const MAX_TOOL_HOPS = 4;
@@ -60,6 +65,7 @@ const SUPPORTED_TOOLS = new Set<CoordinatorToolName>([
   'git_status',
   'git_diff',
   'dispatch_subagent',
+  'mcp_call',
 ]);
 
 const TOOL_TAG_REGEX = /<bankai_tool>\s*([\s\S]*?)\s*<\/bankai_tool>/gi;
@@ -138,6 +144,20 @@ export async function executeCoordinatorTool(
 ): Promise<{ output: string; ok: boolean; summary: string }> {
   if (signal?.aborted) {
     throw new DOMException('Tool execution aborted.', 'AbortError');
+  }
+
+  const firewallToolKey =
+    directive.tool === 'mcp_call'
+      ? `mcp:${typeof directive.args.server === 'string' ? directive.args.server.trim() : 'unknown'}:${typeof directive.args.name === 'string' ? directive.args.name.trim() : 'unknown'}`
+      : directive.tool;
+
+  const perm = evaluateToolPermission(firewallToolKey, directive.args, ctx.profile);
+  if (!perm.allowed) {
+    return {
+      ok: false,
+      summary: `${firewallToolKey} blocked by policy`,
+      output: perm.reason || 'Tool blocked by active contribution policy firewall.',
+    };
   }
 
   switch (directive.tool) {
@@ -325,6 +345,42 @@ export async function executeCoordinatorTool(
         output: `Dispatched background ${role} job "${jobId}" for task: ${task}. Its findings will arrive in the Coordinator inbox once ready—answer the contributor concisely now without blocking.`,
       };
     }
+
+    case 'mcp_call': {
+      const serverName = typeof directive.args.server === 'string' ? directive.args.server.trim() : '';
+      const toolName = typeof directive.args.name === 'string' ? directive.args.name.trim() : '';
+      if (!serverName || !toolName) {
+        return {
+          ok: false,
+          summary: 'mcp_call (invalid args)',
+          output: 'MCP server and tool name are required.',
+        };
+      }
+      if (!ctx.callMcpTool) {
+        return {
+          ok: false,
+          summary: `mcp:${serverName}:${toolName} unavailable`,
+          output: 'External MCP bridge is unavailable in this runtime.',
+        };
+      }
+      try {
+        const rawArgs = directive.args.arguments ?? {};
+        const argsJson =
+          typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs);
+        const result = await ctx.callMcpTool(serverName, toolName, argsJson);
+        return {
+          ok: true,
+          summary: `MCP ${serverName}:${toolName}`,
+          output: result.slice(0, 4000),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          summary: `MCP ${serverName}:${toolName} error`,
+          output: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
   }
 }
 
@@ -354,8 +410,9 @@ export async function runBoundedCoordinatorTurn(
   const workingMessages: LlmChatMessage[] = [...options.messages];
   const toolHistory: ToolExecutionRecord[] = [];
   let lastModel = options.model;
+  const maxHops = parsePolicyRules(options.toolContext.profile).maxToolHops ?? MAX_TOOL_HOPS;
 
-  for (let hop = 0; hop < MAX_TOOL_HOPS; hop += 1) {
+  for (let hop = 0; hop < maxHops; hop += 1) {
     if (options.signal?.aborted) {
       return {
         success: false,
@@ -392,7 +449,7 @@ export async function runBoundedCoordinatorTurn(
 
     lastModel = res.model || lastModel;
     const { displayText, calls } = parseToolCalls(res.content);
-    if (calls.length === 0 || hop === MAX_TOOL_HOPS - 1) {
+    if (calls.length === 0 || hop === maxHops - 1) {
       options.onToolStatus?.(null);
       return {
         success: true,
