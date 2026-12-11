@@ -1,4 +1,4 @@
-import { IGitForgeClient, GitValidationResult } from './types';
+import { IGitForgeClient, GitValidationResult, RemoteRepositoryItem } from './types';
 import { createApiClient, handleAxiosError, normalizeGitInstanceUrl } from './base';
 
 export class ForgejoClient implements IGitForgeClient {
@@ -82,5 +82,50 @@ export class ForgejoClient implements IGitForgeClient {
       }
       return result;
     }
+  }
+
+  async listAccessibleRepos(token: string, instanceUrl?: string): Promise<RemoteRepositoryItem[]> {
+    const trimmed = token.trim();
+    if (!trimmed) return [];
+    let rawUrl = (instanceUrl || this.defaultInstanceUrl).trim();
+    if (rawUrl && !rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
+      rawUrl = `https://${rawUrl}`;
+    }
+    const urlCheck = normalizeGitInstanceUrl(rawUrl);
+    if (!urlCheck.ok) return [];
+
+    const http = createApiClient({
+      baseURL: urlCheck.url,
+      headers: {
+        Authorization: `token ${trimmed}`,
+        Accept: 'application/json',
+      },
+    });
+
+    const response = await http.get<
+      Array<{
+        id?: number | string;
+        full_name?: string;
+        clone_url?: string;
+        default_branch?: string;
+        private?: boolean;
+        description?: string | null;
+        updated_at?: string;
+      }>
+    >('/api/v1/user/repos?limit=30');
+
+    if (!Array.isArray(response.data)) return [];
+    return response.data
+      .filter((r) => typeof r.full_name === 'string' && typeof r.clone_url === 'string')
+      .map((r) => ({
+        id: String(r.id ?? r.full_name),
+        fullName: r.full_name as string,
+        cloneUrl: r.clone_url as string,
+        defaultBranch: r.default_branch,
+        isPrivate: Boolean(r.private),
+        description: r.description ?? undefined,
+        updatedAt: r.updated_at,
+        provider: 'forgejo',
+      }));
   }
 }
