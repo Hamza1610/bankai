@@ -11,6 +11,7 @@ import {
 import type { VerifiedLlmConfig } from "./components/setup/Step3AiProvider";
 import type { GitAccountProfile } from "./features/git-providers";
 import { backendApi, isTauriRuntime } from "./features/backend/tauriApi";
+import { applyUiScale, getStoredUiScale } from "./features/backend/uiScale";
 import {
   disposeNeuralVoiceWorker,
   warmupNeuralVoiceWorker,
@@ -54,6 +55,26 @@ export function App() {
     disposeNeuralVoiceWorker();
     return undefined;
   }, [voicePackStatus?.status]);
+
+  // Apply persisted UI zoom on startup and support Ctrl+= / Ctrl+- / Ctrl+0 UI zoom shortcuts
+  useEffect(() => {
+    applyUiScale(getStoredUiScale());
+    const onScaleShortcut = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        applyUiScale(getStoredUiScale() + 0.1);
+      } else if (e.key === "-") {
+        e.preventDefault();
+        applyUiScale(getStoredUiScale() - 0.1);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        applyUiScale(1);
+      }
+    };
+    window.addEventListener("keydown", onScaleShortcut);
+    return () => window.removeEventListener("keydown", onScaleShortcut);
+  }, []);
 
   // Global Ctrl + , shortcut for Settings outside Workspace (Workspace also handles it)
   useEffect(() => {
@@ -299,8 +320,8 @@ export function App() {
   }
 
   return (
-    <>
-      <div className={isSettingsOpen ? "hidden" : ""}>
+    <div className="h-full w-full overflow-hidden">
+      <div className={isSettingsOpen ? "hidden" : "h-full w-full"}>
         <Workspace
           project={activeProject}
           profile={activeProfile}
@@ -319,7 +340,7 @@ export function App() {
         />
       </div>
       {isSettingsOpen && renderSettingsOverlay()}
-    </>
+    </div>
   );
 }
 
