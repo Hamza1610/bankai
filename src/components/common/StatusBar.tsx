@@ -9,6 +9,7 @@ interface StatusBarProps {
   indexStatus?: string;
   encoding?: string;
   lineEnding?: string;
+  onClickPolicy?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -19,15 +20,27 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   indexStatus = 'Index ready',
   encoding = 'UTF-8',
   lineEnding = 'LF',
+  onClickPolicy,
 }) => {
   return (
     <div className="h-6.5 bg-app-surface border-t border-app-border flex items-center justify-between px-3 text-[12px] select-none text-text-muted">
       {/* Left side items */}
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-1.5 text-accent-cyan font-medium">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>{policy}</span>
-        </div>
+        {onClickPolicy ? (
+          <button
+            type="button"
+            onClick={onClickPolicy}
+            className="flex items-center gap-1.5 text-accent-cyan font-medium hover:underline cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{policy}</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5 text-accent-cyan font-medium">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{policy}</span>
+          </div>
+        )}
 
         <span className="text-app-border">|</span>
 
