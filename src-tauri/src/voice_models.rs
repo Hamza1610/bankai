@@ -494,7 +494,7 @@ pub async fn download_voice_pack_impl(
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
-        .user_agent("Bankai/0.1.0")
+        .user_agent(concat!("Bankai/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("Failed initializing HTTP downloader: {e}"))?;
 
