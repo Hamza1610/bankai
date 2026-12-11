@@ -642,4 +642,9 @@ export const backendApi = {
     ensureTauri();
     return invoke('call_mcp_tool', { serverName, toolName, argumentsJson });
   },
+
+  setWebviewZoom(scale: number): Promise<void> {
+    if (!isTauriRuntime()) return Promise.resolve();
+    return invoke('set_webview_zoom', { scale });
+  },
 };
