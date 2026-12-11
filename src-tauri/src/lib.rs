@@ -797,6 +797,37 @@ async fn call_mcp_tool(
     mcp_call_tool_impl(&target, &tool_name, &arguments_json).await
 }
 
+#[tauri::command]
+fn set_webview_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<(), String> {
+    let clamped = if scale.is_finite() {
+        scale.clamp(0.75, 1.35)
+    } else {
+        1.0
+    };
+    window
+        .set_zoom(clamped)
+        .map_err(|e| format!("Failed updating WebView zoom: {e}"))
+}
+
+/// Computes `(initial_size, min_size)` in logical pixels so the main window and its
+/// resize floor always fit comfortably inside the monitor's usable working area on
+/// Windows, macOS, and Linux regardless of OS DPI scaling.
+pub fn compute_responsive_window_bounds(
+    work_area_logical_w: f64,
+    work_area_logical_h: f64,
+) -> ((f64, f64), (f64, f64)) {
+    let safe_w = work_area_logical_w.max(640.0);
+    let safe_h = work_area_logical_h.max(440.0);
+
+    let min_w = 800.0_f64.min((safe_w - 24.0).max(600.0));
+    let min_h = 540.0_f64.min((safe_h - 24.0).max(400.0));
+
+    let target_w = (safe_w * 0.94).min(1360.0).max(min_w).min(safe_w);
+    let target_h = (safe_h * 0.92).min(860.0).max(min_h).min(safe_h);
+
+    ((target_w.round(), target_h.round()), (min_w.round(), min_h.round()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -820,6 +851,20 @@ pub fn run() {
             app.manage(secret_vault);
             app.manage(http_proxy::HostClearanceStore::default());
             app.manage(voice_audio::NativeMicRecorder::default());
+
+            if let Some(main_win) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = main_win.current_monitor() {
+                    let wa = monitor.work_area();
+                    let scale = monitor.scale_factor().max(0.5);
+                    let logical_w = wa.size.width as f64 / scale;
+                    let logical_h = wa.size.height as f64 / scale;
+                    let ((target_w, target_h), (min_w, min_h)) =
+                        compute_responsive_window_bounds(logical_w, logical_h);
+                    let _ = main_win.set_min_size(Some(tauri::LogicalSize::new(min_w, min_h)));
+                    let _ = main_win.set_size(tauri::LogicalSize::new(target_w, target_h));
+                    let _ = main_win.center();
+                }
+            }
 
             #[cfg(target_os = "linux")]
             {
@@ -928,7 +973,32 @@ pub fn run() {
             delete_mcp_server,
             list_mcp_tools,
             call_mcp_tool,
+            set_webview_zoom,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_responsive_window_bounds;
+
+    #[test]
+    fn clamps_initial_and_minimum_bounds_within_compact_work_area() {
+        // 1920x1080 at 150% DPI -> ~1280x672 working area
+        let ((tw, th), (mw, mh)) = compute_responsive_window_bounds(1280.0, 672.0);
+        assert!(tw <= 1280.0 && tw >= mw);
+        assert!(th <= 672.0 && th >= mh);
+        assert!(mw <= 800.0 && mh <= 540.0);
+
+        // Smaller 1024x540 netbook screen
+        let ((stw, sth), (smw, smh)) = compute_responsive_window_bounds(1024.0, 540.0);
+        assert!(stw <= 1024.0 && sth <= 540.0);
+        assert!(smw <= 800.0 && smh <= 516.0);
+
+        // Large 1440p monitor stays nicely bounded
+        let ((ltw, lth), (lmw, lmh)) = compute_responsive_window_bounds(2560.0, 1400.0);
+        assert_eq!((ltw, lth), (1360.0, 860.0));
+        assert_eq!((lmw, lmh), (800.0, 540.0));
+    }
 }
