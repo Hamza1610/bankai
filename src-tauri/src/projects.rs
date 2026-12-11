@@ -27,6 +27,7 @@ pub struct SearchMatch {
 pub struct GitStatusEntry {
     pub status: String,
     pub relative_path: String,
+    pub staged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -724,6 +725,20 @@ pub fn search_workspace_text_impl(
     Ok(matches)
 }
 
+pub fn read_external_file_preview_impl(file_path: &str) -> Result<String, String> {
+    let raw = Path::new(file_path.trim());
+    if !raw.is_file() {
+        return Err(format!("Reference file does not exist: {file_path}"));
+    }
+    let bytes = fs::read(raw).map_err(|e| format!("Failed reading reference file: {e}"))?;
+    let capped = if bytes.len() > 16384 {
+        &bytes[..16384]
+    } else {
+        &bytes[..]
+    };
+    Ok(String::from_utf8_lossy(capped).to_string())
+}
+
 pub fn git_workspace_status_impl(project_root: &str) -> Result<Vec<GitStatusEntry>, String> {
     let output = Command::new("git")
         .arg("-C")
@@ -740,9 +755,15 @@ pub fn git_workspace_status_impl(project_root: &str) -> Result<Vec<GitStatusEntr
     let entries = stdout
         .lines()
         .filter(|l| l.len() >= 4)
-        .map(|l| GitStatusEntry {
-            status: l[..2].trim().to_string(),
-            relative_path: l[3..].trim().to_string(),
+        .map(|l| {
+            let xy = &l[..2];
+            let index_ch = xy.as_bytes()[0];
+            let staged = index_ch != b' ' && index_ch != b'?';
+            GitStatusEntry {
+                status: xy.trim().to_string(),
+                relative_path: l[3..].trim().to_string(),
+                staged,
+            }
         })
         .collect();
     Ok(entries)
@@ -757,7 +778,171 @@ pub fn git_file_diff_impl(project_root: &str, relative_path: &str) -> Result<Str
         .output()
         .map_err(|e| format!("Failed to execute git diff: {e}"))?;
 
+    let unstaged = String::from_utf8_lossy(&output.stdout).to_string();
+    if !unstaged.trim().is_empty() {
+        return Ok(unstaged);
+    }
+
+    let staged_out = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "--cached", "--", relative_path])
+        .output()
+        .map_err(|e| format!("Failed to execute git cached diff: {e}"))?;
+
+    Ok(String::from_utf8_lossy(&staged_out.stdout).to_string())
+}
+
+pub fn git_stage_files_impl(project_root: &str, relative_paths: &[String]) -> Result<(), String> {
+    if relative_paths.is_empty() {
+        return Err("Select at least one file to stage.".to_string());
+    }
+    for rel in relative_paths {
+        let _ = resolve_safe_workspace_path(project_root, rel)?;
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(project_root).arg("add").arg("--");
+    for rel in relative_paths {
+        cmd.arg(rel);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to run git add: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "git add failed".to_string()
+        } else {
+            stderr
+        });
+    }
+    Ok(())
+}
+
+pub fn git_unstage_files_impl(project_root: &str, relative_paths: &[String]) -> Result<(), String> {
+    if relative_paths.is_empty() {
+        return Err("Select at least one file to unstage.".to_string());
+    }
+    for rel in relative_paths {
+        let _ = resolve_safe_workspace_path(project_root, rel)?;
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(project_root)
+        .args(["restore", "--staged", "--"]);
+    for rel in relative_paths {
+        cmd.arg(rel);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to run git restore --staged: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+
+    // Unborn HEAD fallback
+    let mut fallback = Command::new("git");
+    fallback.arg("-C").arg(project_root).args(["rm", "--cached", "-q", "--"]);
+    for rel in relative_paths {
+        fallback.arg(rel);
+    }
+    let fb_out = fallback
+        .output()
+        .map_err(|e| format!("Failed unstaging files: {e}"))?;
+    if !fb_out.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Failed unstaging file(s)".to_string()
+        } else {
+            stderr
+        });
+    }
+    Ok(())
+}
+
+pub fn git_staged_diff_impl(project_root: &str) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "--cached", "--stat", "--patch"])
+        .output()
+        .map_err(|e| format!("Failed reading staged diff: {e}"))?;
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+pub fn git_commit_reviewed_impl(
+    db: &Database,
+    project_id: &str,
+    project_root: &str,
+    message: &str,
+    human_attested: bool,
+) -> Result<String, String> {
+    if !human_attested {
+        return Err(
+            "Human authorship attestation is required before creating a commit.".to_string(),
+        );
+    }
+
+    let profile = db.get_contribution_profile(project_id)?;
+    let validation =
+        crate::policy::validate_authorship_text_impl(message, profile.as_ref(), "commit");
+    if !validation.allowed {
+        let first_msg = validation
+            .issues
+            .first()
+            .map(|i| i.message.clone())
+            .unwrap_or_else(|| "Commit rejected by contribution policy.".to_string());
+        return Err(first_msg);
+    }
+
+    let staged_check = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "--cached", "--quiet"])
+        .status()
+        .map_err(|e| format!("Failed checking staged changes: {e}"))?;
+    if staged_check.success() {
+        return Err("No staged changes ready to commit. Stage at least one file first.".to_string());
+    }
+
+    let commit_out = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["commit", "-m", message.trim()])
+        .output()
+        .map_err(|e| format!("Failed executing git commit: {e}"))?;
+    if !commit_out.status.success() {
+        let stderr = String::from_utf8_lossy(&commit_out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "git commit failed".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let sha_out = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "committed".to_string());
+
+    let subject = message.trim().lines().next().unwrap_or("Reviewed commit");
+    let _ = db.record_activity(
+        Some(project_id),
+        "commit_reviewed",
+        &format!("Committed {sha_out}"),
+        Some(subject),
+        "success",
+    );
+
+    Ok(sha_out)
 }
 
 #[cfg(test)]
@@ -953,5 +1138,74 @@ mod tests {
         assert!(bad.is_err());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enforces_policy_on_commit_review_and_stages_files_cleanly() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = make_temp_dir("commit_review");
+        let root_str = dir.to_string_lossy().to_string();
+
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init"])
+            .status()
+            .unwrap()
+            .success());
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["config", "user.email", "contrib@bankai.local"])
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["config", "user.name", "Contributor"])
+            .status();
+
+        fs::write(
+            dir.join("CONTRIBUTING.md"),
+            "Strict human authorship required; no AI-generated commits.",
+        )
+        .unwrap();
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+
+        let db = Database::open_in_memory().expect("db");
+        let proj = open_local_project_impl(&db, &root_str).expect("open");
+
+        git_stage_files_impl(&root_str, &["CONTRIBUTING.md".into(), "main.rs".into()])
+            .expect("stage files");
+        let status = git_workspace_status_impl(&root_str).expect("status");
+        assert!(status.iter().any(|s| s.relative_path == "main.rs" && s.staged));
+
+        let diff = git_staged_diff_impl(&root_str).expect("staged diff");
+        assert!(diff.contains("fn main()"));
+
+        // Must reject missing human attestation and AI trailers under strict policy
+        assert!(
+            git_commit_reviewed_impl(&db, &proj.id, &root_str, "init repo", false).is_err()
+        );
+        assert!(
+            git_commit_reviewed_impl(
+                &db,
+                &proj.id,
+                &root_str,
+                "init repo\n\nCo-Authored-By: Claude",
+                true
+            )
+            .is_err()
+        );
+
+        let sha = git_commit_reviewed_impl(&db, &proj.id, &root_str, "init: add baseline main", true)
+            .expect("valid commit succeeds");
+        assert!(!sha.is_empty());
+
+        let acts = db.list_recent_activities(10).expect("acts");
+        assert!(acts.iter().any(|a| a.event_type == "commit_reviewed"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
