@@ -18,7 +18,7 @@ export interface HighlightRange {
 export interface OutputLogEntry {
   id: string;
   timestamp: string;
-  source: 'Indexer' | 'Git' | 'Editor' | 'Terminal' | 'Policy';
+  source: 'Indexer' | 'Git' | 'Editor' | 'Terminal' | 'Policy' | 'Testing' | 'MCP';
   message: string;
   level: 'info' | 'success' | 'warn' | 'error';
 }
