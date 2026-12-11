@@ -205,6 +205,8 @@ describe('AiPartnerPanel & Real-Time Editor Synchronization (Phase 4)', () => {
       voiceSupported: false,
     };
 
+    const onOpenSettings = vi.fn();
+
     try {
       render(
         <Workspace
@@ -212,7 +214,7 @@ describe('AiPartnerPanel & Real-Time Editor Synchronization (Phase 4)', () => {
           profile={makeStrictProfile()}
           llmConfig={llmConfig}
           onOpenProject={() => {}}
-          onOpenSettings={() => {}}
+          onOpenSettings={onOpenSettings}
           service={workspaceService}
           aiPartnerService={aiService}
         />
@@ -222,20 +224,38 @@ describe('AiPartnerPanel & Real-Time Editor Synchronization (Phase 4)', () => {
         expect(screen.getByText('validation.cpp')).toBeInTheDocument();
       });
 
-      // Open Context picker and verify indexed symbol suggestion can be attached
-      fireEvent.click(screen.getByRole('button', { name: /Context/i }));
+      // Switch unified Agent mode selector (Teach -> Critical) & open Voice settings shortcut
+      expect(screen.queryByLabelText('Voice Partner mode')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Agent mode'), {
+        target: { value: 'critical' },
+      });
+      expect((screen.getByLabelText('Agent mode') as HTMLSelectElement).value).toBe('critical');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Voice settings' }));
+      expect(onOpenSettings).toHaveBeenCalledWith('voice');
+
+      // Open Add file picker and verify indexed symbol + external file reference can be attached
+      fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
       await waitFor(() => {
         expect(screen.getByText(/CalculatePackageFee \(src\/validation\.cpp:2\)/i)).toBeInTheDocument();
       });
       fireEvent.click(screen.getByText(/CalculatePackageFee \(src\/validation\.cpp:2\)/i));
       expect(screen.getByText('sym:CalculatePackageFee')).toBeInTheDocument();
 
-      // Send prompt to live local HTTP LLM endpoint
+      const externalFile = new File(['const refNote = 42;'], 'design-notes.txt', {
+        type: 'text/plain',
+      });
+      fireEvent.change(screen.getByLabelText('Upload external reference file'), {
+        target: { files: [externalFile] },
+      });
+      expect(await screen.findByText('ref:design-notes.txt')).toBeInTheDocument();
+
+      // Send prompt to live local HTTP LLM endpoint via icon-only Send button
       const input = screen.getByPlaceholderText(/Ask about code or an issue/i);
       fireEvent.change(input, {
         target: { value: 'Walk me through CalculatePackageFee' },
       });
-      fireEvent.click(screen.getByRole('button', { name: /Send/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
       await waitFor(() => {
         expect(
@@ -389,8 +409,8 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
           audioPreferences={{
             voiceGuidanceEnabled: true,
             micOffByDefault: true,
-            audioInputDevice: 'System microphone',
-            audioOutputDevice: 'System speakers',
+            audioInputDevice: 'Studio USB Mic',
+            audioOutputDevice: 'Desk Headphones',
             pushToTalkShortcut: 'Alt + M',
           }}
           onUpdateAudioPreferences={onUpdateAudio}
@@ -403,12 +423,8 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
         />
       );
 
-      // Select input & output devices in audio popover
-      fireEvent.click(screen.getByRole('button', { name: 'Audio settings' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Studio USB Mic' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Desk Headphones' }));
-      expect(onUpdateAudio).toHaveBeenCalledWith({ audioInputDevice: 'Studio USB Mic' });
-      expect(onUpdateAudio).toHaveBeenCalledWith({ audioOutputDevice: 'Desk Headphones' });
+      // Verify in-panel Audio settings popover was moved out to Settings
+      expect(screen.queryByRole('button', { name: 'Audio settings' })).not.toBeInTheDocument();
 
       // Start hands-free continuous mic -> routes exact deviceId + renders RMS meter
       fireEvent.click(screen.getByRole('button', { name: 'Start microphone' }));
@@ -466,6 +482,7 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
       stop: sttStopSpy,
     };
 
+    localStorage.setItem('bankai.voiceMode', 'push-to-talk');
     try {
       render(
         <AiPartnerPanel
@@ -496,10 +513,6 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
         />
       );
 
-      fireEvent.change(screen.getByLabelText('Voice Partner mode'), {
-        target: { value: 'push-to-talk' },
-      });
-
       fireEvent.keyDown(window, { key: 'm', code: 'KeyM', altKey: true });
       await waitFor(() => expect(sttStartSpy).toHaveBeenCalledTimes(1));
 
@@ -514,6 +527,7 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
         expect(screen.getByText('Push-to-talk response confirmed.')).toBeInTheDocument();
       });
     } finally {
+      localStorage.removeItem('bankai.voiceMode');
       await server.close();
     }
   });
@@ -575,7 +589,7 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
       fireEvent.change(screen.getByPlaceholderText(/Ask about code or an issue/i), {
         target: { value: 'Verify package fee implementation' },
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
       await waitFor(() => {
         expect(screen.getByText('Verified fee loop from file.')).toBeInTheDocument();
@@ -650,14 +664,14 @@ describe('AiPartnerPanel Continuous Voice Loop, Visualizer, Device Routing & Pus
       fireEvent.change(screen.getByPlaceholderText(/Ask about code or an issue/i), {
         target: { value: 'Hang until stopped' },
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
       const stopBtn = await screen.findByRole('button', { name: 'Stop generation' });
       fireEvent.click(stopBtn);
 
       await waitFor(() => {
         expect(screen.queryByRole('button', { name: 'Stop generation' })).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument();
       });
 
       releaseResponse();
