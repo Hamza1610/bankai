@@ -63,6 +63,14 @@ Stores the single global row (`CHECK (id = 1)`) in `app_preferences`:
 
 Rebuilds `llm_providers` safely on existing databases so the `provider` `CHECK` constraint expands from `'anthropic', 'openai', 'ollama', 'custom'` to include `'gemini'` without data loss.
 
+### 4. [`004_layout_dimensions.sql`](../src-tauri/migrations/004_layout_dimensions.sql) — Workspace Pixel Dimensions
+
+Adds `sidebar_width_px`, `ai_panel_width_px`, and `bottom_panel_height_px` columns to `workspace_layout` so split-pane dimensions sync cleanly to SQLite alongside open/collapsed panel flags.
+
+### 5. [`005_mcp_servers.sql`](../src-tauri/migrations/005_mcp_servers.sql) — External MCP Host Bridge Registry
+
+Stores registered `stdio` and `http` JSON-RPC 2.0 MCP servers (`name`, `transport`, `command_or_url`, `args_json`, `enabled`) for discovery and Policy-Firewall-gated invocation inside `Workspace.tsx`.
+
 ---
 
 ## Encrypted Secrets Vault (`vault.rs`)
