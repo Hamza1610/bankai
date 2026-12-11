@@ -43,11 +43,23 @@ export interface ValidationFailure {
 
 export type GitValidationResult = ValidationSuccess | ValidationFailure;
 
+export interface RemoteRepositoryItem {
+  id: string;
+  fullName: string;
+  cloneUrl: string;
+  defaultBranch?: string;
+  isPrivate: boolean;
+  description?: string;
+  updatedAt?: string;
+  provider: GitForgeType;
+}
+
 export interface IGitForgeClient {
   readonly provider: GitForgeType;
   readonly defaultInstanceUrl: string;
   
   validateToken(token: string, instanceUrl?: string): Promise<GitValidationResult>;
+  listAccessibleRepos?(token: string, instanceUrl?: string): Promise<RemoteRepositoryItem[]>;
   getRequiredScopes(): string[];
 }
 
