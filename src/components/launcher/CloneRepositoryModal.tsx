@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, FolderOpen, GitBranch, Loader2, Terminal, X } from 'lucide-react';
-import type { DirectoryListing, GitEnvironmentInfo, ProjectRecord } from '@/features/backend/types';
+import { AlertCircle, FolderOpen, GitBranch, Loader2, Lock, Search, X } from 'lucide-react';
+import type { DirectoryListing, ProjectRecord } from '@/features/backend/types';
+import type { RemoteRepositoryItem } from '@/features/git-providers';
 import { FolderPickerModal } from './FolderPickerModal';
 
 interface CloneRepositoryModalProps {
@@ -9,7 +10,9 @@ interface CloneRepositoryModalProps {
   onBrowseDirectory: () => Promise<string | null>;
   onListDirectory?: (path?: string) => Promise<DirectoryListing>;
   defaultHomeDir?: string;
-  gitEnv?: GitEnvironmentInfo | null;
+  connectedProviders?: string[];
+  connectedRepos?: RemoteRepositoryItem[];
+  loadingRepos?: boolean;
   onClone: (
     remoteUrl: string,
     destinationDir: string,
@@ -63,7 +66,9 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
   onBrowseDirectory,
   onListDirectory,
   defaultHomeDir = '',
-  gitEnv = null,
+  connectedProviders = [],
+  connectedRepos = [],
+  loadingRepos = false,
   onClone,
   onClonedSuccess,
 }) => {
@@ -72,6 +77,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
   const [destEditedManually, setDestEditedManually] = useState(false);
   const [branch, setBranch] = useState('');
   const [providerHint, setProviderHint] = useState('auto');
+  const [repoFilter, setRepoFilter] = useState('');
   const [isCloning, setIsCloning] = useState(false);
   const [isFallbackPickerOpen, setIsFallbackPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +85,7 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setDestEditedManually(false);
+      setRepoFilter('');
       setError(null);
     }
   }, [isOpen]);
@@ -92,24 +99,60 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
     return repoName ? `${cleanedParent}${separator}${repoName}` : cleanedParent;
   };
 
+  const buildDefaultDestination = (url: string) => {
+    if (!defaultHomeDir) return '';
+    const separator = defaultHomeDir.includes('\\') ? '\\' : '/';
+    const baseProjects = `${defaultHomeDir.replace(/[\\/]+$/, '')}${separator}projects`;
+    return applySuggestedPath(baseProjects, url);
+  };
+
   const handleUrlChange = (nextUrl: string) => {
     setRemoteUrl(nextUrl);
     if (error) setError(null);
 
-    const detected = detectProviderHint(nextUrl, gitEnv?.connectedProviders);
+    const detected = detectProviderHint(nextUrl, connectedProviders);
     if (detected !== 'auto') {
       setProviderHint(detected);
     }
 
-    if (!destEditedManually && defaultHomeDir) {
-      const separator = defaultHomeDir.includes('\\') ? '\\' : '/';
-      const baseProjects = `${defaultHomeDir.replace(/[\\/]+$/, '')}${separator}projects`;
-      const suggested = applySuggestedPath(baseProjects, nextUrl);
-      if (deriveRepoFolderName(nextUrl)) {
-        setDestinationDir(suggested);
-      }
+    if (!destEditedManually && defaultHomeDir && deriveRepoFolderName(nextUrl)) {
+      setDestinationDir(buildDefaultDestination(nextUrl));
     }
   };
+
+  const handleQuickCloneRepo = async (repo: RemoteRepositoryItem) => {
+    const targetDest = destEditedManually && destinationDir.trim()
+      ? applySuggestedPath(destinationDir.trim(), repo.cloneUrl)
+      : buildDefaultDestination(repo.cloneUrl) || `./${deriveRepoFolderName(repo.cloneUrl)}`;
+    setRemoteUrl(repo.cloneUrl);
+    setProviderHint(repo.provider);
+    setBranch(repo.defaultBranch || '');
+    setDestinationDir(targetDest);
+    setError(null);
+    setIsCloning(true);
+    try {
+      const project = await onClone(
+        repo.cloneUrl,
+        targetDest,
+        repo.defaultBranch || undefined,
+        repo.provider
+      );
+      onClonedSuccess(project);
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : err?.message || 'Repository clone failed.');
+    } finally {
+      setIsCloning(false);
+    }
+  };
+
+  const filteredRepos = connectedRepos.filter((r) => {
+    const q = repoFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.fullName.toLowerCase().includes(q) ||
+      (r.description || '').toLowerCase().includes(q)
+    );
+  });
 
   const handleBrowse = async () => {
     setError(null);
@@ -163,10 +206,10 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
       aria-modal="true"
       aria-labelledby="clone-modal-title"
     >
-      <div className="w-full max-w-lg bg-app-surface border border-app-border rounded-2xl p-6 sm:p-7 shadow-2xl text-text-primary">
-        <div className="flex items-center justify-between mb-4">
+      <div className="w-full max-w-2xl bg-app-surface border border-app-border rounded-2xl p-6 sm:p-7 shadow-2xl text-text-primary max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between mb-3">
           <h2 id="clone-modal-title" className="text-xl font-bold text-text-primary">
-            Clone repository from URL
+            Clone repository
           </h2>
           <button
             type="button"
@@ -180,21 +223,82 @@ export const CloneRepositoryModal: React.FC<CloneRepositoryModalProps> = ({
         </div>
 
         <p className="text-sm text-text-secondary mb-4">
-          Clone a remote Git repository to any local directory outside Bankai and index it for policy-aware exploration.
+          Pick a repository from your connected account or paste any external open-source Git URL.
         </p>
 
-        {gitEnv && (
-          <div className="mb-4 px-3.5 py-2 rounded-xl bg-app-editor border border-app-border flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-2 text-text-secondary">
-              <Terminal className="w-3.5 h-3.5 text-[#598cf2]" />
-              {gitEnv.gitInstalled
-                ? `Detected ${gitEnv.gitVersion || 'git'}`
-                : 'Git CLI not detected on PATH'}
-            </span>
-            {gitEnv.userName && (
-              <span className="text-text-muted font-mono truncate max-w-[180px]">
-                {gitEnv.userName}
+        {/* Connected Account Repositories (1-click clone) */}
+        {(loadingRepos || connectedRepos.length > 0) && (
+          <div className="mb-5 p-3.5 rounded-xl bg-app-editor border border-app-border space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                Your Repositories ({connectedRepos.length})
               </span>
+              <div className="relative w-48">
+                <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-2 pointer-events-none" />
+                <input
+                  type="text"
+                  aria-label="Filter your repositories"
+                  value={repoFilter}
+                  onChange={(e) => setRepoFilter(e.target.value)}
+                  placeholder="Filter repositories..."
+                  className="w-full pl-8 pr-2.5 py-1 rounded-lg bg-app-surface border border-app-border text-xs text-text-primary focus:outline-none focus:border-[#598cf2]"
+                />
+              </div>
+            </div>
+
+            {loadingRepos ? (
+              <div className="py-4 flex items-center justify-center gap-2 text-xs text-text-muted">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Loading repositories from connected accounts...</span>
+              </div>
+            ) : filteredRepos.length === 0 ? (
+              <p className="text-xs text-text-muted py-2">No matching repositories found.</p>
+            ) : (
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                {filteredRepos.map((repo) => (
+                  <div
+                    key={`${repo.provider}-${repo.id}`}
+                    className="p-2.5 rounded-lg bg-app-surface border border-app-border hover:border-[#598cf2]/70 flex items-center justify-between gap-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoteUrl(repo.cloneUrl);
+                        setProviderHint(repo.provider);
+                        setBranch(repo.defaultBranch || '');
+                        if (!destEditedManually && defaultHomeDir) {
+                          setDestinationDir(buildDefaultDestination(repo.cloneUrl));
+                        }
+                      }}
+                      className="min-w-0 text-left flex-1 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-text-primary truncate">
+                          {repo.fullName}
+                        </span>
+                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-app-editor text-text-muted shrink-0">
+                          {repo.provider}
+                        </span>
+                        {repo.isPrivate && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
+                      </div>
+                      {repo.description && (
+                        <p className="text-[11px] text-text-muted truncate mt-0.5">
+                          {repo.description}
+                        </p>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isCloning}
+                      onClick={() => void handleQuickCloneRepo(repo)}
+                      aria-label={`Clone ${repo.fullName}`}
+                      className="px-3 py-1.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      Clone
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
