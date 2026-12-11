@@ -22,7 +22,7 @@ export const WelcomeWizard: React.FC<WelcomeWizardProps> = ({
   const [currentStep, setCurrentStep] = useState<number>(1);
 
   return (
-    <div className="w-full h-full min-h-screen bg-app-bg text-text-primary overflow-y-auto">
+    <div className="w-full h-full bg-app-bg text-text-primary overflow-hidden">
       {currentStep === 1 && (
         <Step1Welcome onNext={() => setCurrentStep(2)} />
       )}
