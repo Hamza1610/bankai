@@ -17,6 +17,9 @@ export type TopMenuActionId =
   | 'toggle-terminal'
   | 'zoom-in'
   | 'zoom-out'
+  | 'ui-zoom-in'
+  | 'ui-zoom-out'
+  | 'ui-zoom-reset'
   | 'go-to-symbol'
   | 'go-to-line'
   | 'new-terminal'
@@ -55,6 +58,9 @@ const MENU_DEFINITIONS: Record<string, MenuItemDef[]> = {
     { id: 'toggle-terminal', label: 'Toggle Terminal Panel', shortcut: 'Ctrl+`' },
     { id: 'zoom-in', label: 'Zoom In Editor Font' },
     { id: 'zoom-out', label: 'Zoom Out Editor Font' },
+    { id: 'ui-zoom-in', label: 'Zoom In Interface', shortcut: 'Ctrl+=' },
+    { id: 'ui-zoom-out', label: 'Zoom Out Interface', shortcut: 'Ctrl+-' },
+    { id: 'ui-zoom-reset', label: 'Reset Interface Scale', shortcut: 'Ctrl+0' },
   ],
   Go: [
     { id: 'quick-open', label: 'Go to File...', shortcut: 'Ctrl+P' },
