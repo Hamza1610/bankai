@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ShieldCheck, X } from 'lucide-react';
+import { ChevronLeft, X } from 'lucide-react';
 import { TopMenuBar, TopMenuActionId } from '@/components/common/TopMenuBar';
 import { ActivityBar, ActivityTab } from '@/components/common/ActivityBar';
 import { StatusBar } from '@/components/common/StatusBar';
@@ -9,13 +9,21 @@ import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
 import type {
   AppPreferencesRecord,
   ContributionProfileRecord,
+  ContributorProgression,
+  DiscoveredTestSuite,
+  ExecutedTestRunResult,
   FileTreeNode,
   GitStatusEntry,
   IndexedSymbolRecord,
   IndexSummary,
+  McpServerRecord,
+  McpToolInfo,
   OpenTabRecord,
+  PolicyValidationResult,
   ProjectRecord,
   SearchMatch,
+  TestRunRecord,
+  WorkspaceLayoutRecord,
 } from '@/features/backend/types';
 import type {
   HighlightRange,
@@ -28,6 +36,9 @@ import { CodeEditor } from './CodeEditor';
 import { TerminalPanel, BottomPanelTab } from './TerminalPanel';
 import { QuickOpenModal, QuickOpenMode } from './QuickOpenModal';
 import { AiPartnerPanel, AiPartnerService, defaultAiPartnerService } from './AiPartnerPanel';
+import { CommitReviewModal } from './CommitReviewModal';
+import { PolicyEditorModal } from './PolicyEditorModal';
+import { TestResultsModal } from './TestResultsModal';
 
 export interface WorkspaceService {
   readProjectTree: (localPath: string) => Promise<FileTreeNode[]>;
@@ -41,6 +52,50 @@ export interface WorkspaceService {
   listOpenTabs: (projectId: string) => Promise<OpenTabRecord[]>;
   upsertOpenTab: (projectId: string, relativePath: string, isActive: boolean) => Promise<OpenTabRecord[]>;
   closeOpenTab: (projectId: string, relativePath: string) => Promise<OpenTabRecord[]>;
+  updateContributionProfile?: (input: {
+    projectId: string;
+    policyTier: 'strict' | 'standard' | 'permissive';
+    allowAiCommitText: boolean;
+    allowAiPrText: boolean;
+    sourcePath?: string | null;
+    rulesJson: string;
+  }) => Promise<ContributionProfileRecord>;
+  getContributorProgression?: () => Promise<ContributorProgression>;
+  gitStageFiles?: (projectRoot: string, relativePaths: string[]) => Promise<void>;
+  gitUnstageFiles?: (projectRoot: string, relativePaths: string[]) => Promise<void>;
+  gitStagedDiff?: (projectRoot: string) => Promise<string>;
+  validatePolicyText?: (
+    projectId: string,
+    text: string,
+    target?: 'commit' | 'pr'
+  ) => Promise<PolicyValidationResult>;
+  gitCommitReviewed?: (
+    projectId: string,
+    projectRoot: string,
+    message: string,
+    humanAttested: boolean
+  ) => Promise<string>;
+  discoverTestSuites?: (projectRoot: string) => Promise<DiscoveredTestSuite[]>;
+  runProjectTestSuite?: (
+    projectId: string,
+    projectRoot: string,
+    suiteName: string,
+    command: string
+  ) => Promise<ExecutedTestRunResult>;
+  listTestRuns?: (projectId: string) => Promise<TestRunRecord[]>;
+  getWorkspaceLayout?: (projectId: string) => Promise<WorkspaceLayoutRecord | null>;
+  saveWorkspaceLayout?: (layout: WorkspaceLayoutRecord) => Promise<void>;
+  listMcpServers?: () => Promise<McpServerRecord[]>;
+  saveMcpServer?: (input: {
+    name: string;
+    transport: 'stdio' | 'http';
+    commandOrUrl: string;
+    argsJson: string;
+  }) => Promise<McpServerRecord>;
+  toggleMcpServer?: (id: string, enabled: boolean) => Promise<void>;
+  deleteMcpServer?: (id: string) => Promise<void>;
+  listMcpTools?: (serverId: string) => Promise<McpToolInfo[]>;
+  callMcpTool?: (serverName: string, toolName: string, argumentsJson: string) => Promise<string>;
 }
 
 const defaultWorkspaceService: WorkspaceService = {
@@ -68,6 +123,98 @@ const defaultWorkspaceService: WorkspaceService = {
       : Promise.resolve([]),
   closeOpenTab: (projectId, relativePath) =>
     isTauriRuntime() ? backendApi.closeOpenTab(projectId, relativePath) : Promise.resolve([]),
+  updateContributionProfile: (input) =>
+    isTauriRuntime()
+      ? backendApi.updateContributionProfile(input)
+      : Promise.resolve({
+          id: `local-profile-${Date.now()}`,
+          projectId: input.projectId,
+          policyTier: input.policyTier,
+          allowAiCommitText: input.allowAiCommitText,
+          allowAiPrText: input.allowAiPrText,
+          sourcePath: input.sourcePath ?? null,
+          rulesJson: input.rulesJson,
+          updatedAt: Date.now(),
+        }),
+  getContributorProgression: () =>
+    isTauriRuntime()
+      ? backendApi.getContributorProgression()
+      : Promise.resolve({
+          level: 'New contributor',
+          score: 0,
+          projectCount: 1,
+          chatTurns: 0,
+          testsPassed: 0,
+          commitsReviewed: 0,
+          nextLevel: 'Explorer',
+          nextThreshold: 30,
+        }),
+  gitStageFiles: (projectRoot, relativePaths) =>
+    isTauriRuntime() ? backendApi.gitStageFiles(projectRoot, relativePaths) : Promise.resolve(),
+  gitUnstageFiles: (projectRoot, relativePaths) =>
+    isTauriRuntime() ? backendApi.gitUnstageFiles(projectRoot, relativePaths) : Promise.resolve(),
+  gitStagedDiff: (projectRoot) =>
+    isTauriRuntime() ? backendApi.gitStagedDiff(projectRoot) : Promise.resolve(''),
+  validatePolicyText: (projectId, text, target = 'commit') =>
+    isTauriRuntime()
+      ? backendApi.validatePolicyText(projectId, text, target)
+      : Promise.resolve({ allowed: true, issues: [], policyTier: 'standard' }),
+  gitCommitReviewed: (projectId, projectRoot, message, humanAttested) =>
+    isTauriRuntime()
+      ? backendApi.gitCommitReviewed(projectId, projectRoot, message, humanAttested)
+      : Promise.resolve('mock-sha'),
+  discoverTestSuites: (projectRoot) =>
+    isTauriRuntime() ? backendApi.discoverTestSuites(projectRoot) : Promise.resolve([]),
+  runProjectTestSuite: (projectId, projectRoot, suiteName, command) =>
+    isTauriRuntime()
+      ? backendApi.runProjectTestSuite(projectId, projectRoot, suiteName, command)
+      : Promise.resolve({
+          testRun: {
+            id: `local-run-${Date.now()}`,
+            projectId,
+            suiteName,
+            command,
+            status: 'passed',
+            passedCount: 1,
+            failedCount: 0,
+            durationMs: 1,
+            createdAt: Date.now(),
+          },
+          command,
+          exitCode: 0,
+          rawOutput: 'Mock browser test output',
+          cases: [{ name: suiteName, status: 'passed', detail: null }],
+        }),
+  listTestRuns: (projectId) =>
+    isTauriRuntime() ? backendApi.listTestRuns(projectId) : Promise.resolve([]),
+  getWorkspaceLayout: (projectId) =>
+    isTauriRuntime() ? backendApi.getWorkspaceLayout(projectId) : Promise.resolve(null),
+  saveWorkspaceLayout: (layout) =>
+    isTauriRuntime() ? backendApi.saveWorkspaceLayout(layout) : Promise.resolve(),
+  listMcpServers: () =>
+    isTauriRuntime() ? backendApi.listMcpServers() : Promise.resolve([]),
+  saveMcpServer: (input) =>
+    isTauriRuntime()
+      ? backendApi.saveMcpServer(input.name, input.transport, input.commandOrUrl, input.argsJson)
+      : Promise.resolve({
+          id: `mcp-${Date.now()}`,
+          name: input.name,
+          transport: input.transport,
+          commandOrUrl: input.commandOrUrl,
+          argsJson: input.argsJson,
+          enabled: true,
+          createdAt: Date.now(),
+        }),
+  toggleMcpServer: (id, enabled) =>
+    isTauriRuntime() ? backendApi.toggleMcpServer(id, enabled) : Promise.resolve(),
+  deleteMcpServer: (id) =>
+    isTauriRuntime() ? backendApi.deleteMcpServer(id) : Promise.resolve(),
+  listMcpTools: (serverId) =>
+    isTauriRuntime() ? backendApi.listMcpTools(serverId) : Promise.resolve([]),
+  callMcpTool: (serverName, toolName, argumentsJson) =>
+    isTauriRuntime()
+      ? backendApi.callMcpTool(serverName, toolName, argumentsJson)
+      : Promise.resolve('MCP bridge unavailable outside Tauri runtime.'),
 };
 
 export interface WorkspaceProps {
@@ -77,10 +224,11 @@ export interface WorkspaceProps {
   llmConfig: VerifiedLlmConfig | null;
   preferences?: AppPreferencesRecord;
   onUpdatePreferences?: (patch: Partial<AppPreferencesRecord>) => void;
+  onProfileUpdated?: (profile: ContributionProfileRecord) => void;
   voicePackReady?: boolean;
   openAiPanelSeq?: number;
   onOpenProject: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: 'llm' | 'accounts' | 'voice' | 'appearance' | 'keybindings' | 'privacy') => void;
   onProjectSymbolCountChange?: (count: number) => void;
   service?: WorkspaceService;
   aiPartnerService?: AiPartnerService;
@@ -98,6 +246,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   llmConfig,
   preferences,
   onUpdatePreferences,
+  onProfileUpdated,
   voicePackReady = false,
   openAiPanelSeq = 0,
   onOpenProject,
@@ -134,6 +283,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [quickOpenMode, setQuickOpenMode] = useState<QuickOpenMode | null>(null);
   const [fontSizePx, setFontSizePx] = useState(preferences?.editorFontSize ?? 14);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
+  const [showCommitReviewModal, setShowCommitReviewModal] = useState(false);
+  const [discoveredSuites, setDiscoveredSuites] = useState<DiscoveredTestSuite[]>([]);
+  const [testRuns, setTestRuns] = useState<TestRunRecord[]>([]);
+  const [runningSuiteId, setRunningSuiteId] = useState<string | null>(null);
+  const [activeTestResult, setActiveTestResult] = useState<ExecutedTestRunResult | null>(null);
+  const [inspectedHistoryRun, setInspectedHistoryRun] = useState<TestRunRecord | null>(null);
+  const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
+  const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([]);
+  const [currentProfile, setCurrentProfile] = useState<ContributionProfileRecord | null>(profile);
+  const [progression, setProgression] = useState<ContributorProgression | null>(null);
   const [bottomMaximized, setBottomMaximized] = useState(false);
   const [editorTermCount, setEditorTermCount] = useState(1);
 
@@ -149,6 +308,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       gitWorkspaceStatus:
         aiPartnerService?.gitWorkspaceStatus ??
         ((root) => service.gitWorkspaceStatus(root)),
+      callMcpTool:
+        aiPartnerService?.callMcpTool ??
+        service.callMcpTool,
     }),
     [aiPartnerService, service]
   );
@@ -187,6 +349,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const sidebarWidthRef = useRef(sidebarWidthPx);
   const aiPanelWidthRef = useRef(aiPanelWidthPx);
   const bottomHeightRef = useRef(bottomPanelHeightPx);
+  const layoutHydratedRef = useRef(false);
 
   useEffect(() => {
     sidebarWidthRef.current = sidebarWidthPx;
@@ -200,6 +363,79 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       // Ignore storage errors in restricted environments
     }
   }, [sidebarWidthPx, aiPanelWidthPx, bottomPanelHeightPx]);
+
+  useEffect(() => {
+    let cancelled = false;
+    layoutHydratedRef.current = false;
+    void service
+      .getWorkspaceLayout?.(project.id)
+      ?.then((saved) => {
+        if (cancelled) return;
+        if (saved) {
+          if (saved.activeSidebarTab) {
+            setActiveTab(saved.activeSidebarTab as ActivityTab);
+          }
+          setSidebarOpen(saved.sidebarOpen);
+          setAiPanelOpen(saved.aiPanelOpen);
+          setBottomCollapsed(!saved.bottomPanelOpen);
+          if (saved.activeBottomTab) {
+            setBottomTab(saved.activeBottomTab as BottomPanelTab);
+          }
+          if (typeof saved.sidebarWidthPx === 'number' && saved.sidebarWidthPx >= 120) {
+            sidebarWidthRef.current = saved.sidebarWidthPx;
+            setSidebarWidthPx(saved.sidebarWidthPx);
+          }
+          if (typeof saved.aiPanelWidthPx === 'number' && saved.aiPanelWidthPx >= 150) {
+            aiPanelWidthRef.current = saved.aiPanelWidthPx;
+            setAiPanelWidthPx(saved.aiPanelWidthPx);
+          }
+          if (typeof saved.bottomPanelHeightPx === 'number' && saved.bottomPanelHeightPx >= 80) {
+            bottomHeightRef.current = saved.bottomPanelHeightPx;
+            setBottomPanelHeightPx(saved.bottomPanelHeightPx);
+          }
+        }
+        layoutHydratedRef.current = true;
+      })
+      .catch(() => {
+        layoutHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, service]);
+
+  useEffect(() => {
+    if (!layoutHydratedRef.current || !service.saveWorkspaceLayout) return;
+    const timer = setTimeout(() => {
+      void service
+        .saveWorkspaceLayout?.({
+          projectId: project.id,
+          activeSidebarTab: activeTab,
+          sidebarOpen,
+          aiPanelOpen,
+          bottomPanelOpen: !bottomCollapsed,
+          activeBottomTab: bottomTab,
+          activeChatSessionId: null,
+          sidebarWidthPx: Math.round(sidebarWidthPx),
+          aiPanelWidthPx: Math.round(aiPanelWidthPx),
+          bottomPanelHeightPx: Math.round(bottomPanelHeightPx),
+          updatedAt: Date.now(),
+        })
+        .catch(() => {});
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [
+    project.id,
+    activeTab,
+    sidebarOpen,
+    aiPanelOpen,
+    bottomCollapsed,
+    bottomTab,
+    sidebarWidthPx,
+    aiPanelWidthPx,
+    bottomPanelHeightPx,
+    service,
+  ]);
 
   const getRowWidth = () =>
     workspaceRowRef.current && workspaceRowRef.current.clientWidth > 0
@@ -340,18 +576,149 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     }
   }, [project.id, project.localPath, service, appendLog, onProjectSymbolCountChange]);
 
+  useEffect(() => {
+    setCurrentProfile(profile);
+  }, [profile]);
+
+  const refreshTestingState = useCallback(async () => {
+    try {
+      const [suites, runs] = await Promise.all([
+        service.discoverTestSuites
+          ? service.discoverTestSuites(project.localPath)
+          : Promise.resolve([]),
+        service.listTestRuns ? service.listTestRuns(project.id) : Promise.resolve([]),
+      ]);
+      setDiscoveredSuites(suites);
+      setTestRuns(runs);
+    } catch {
+      // Keep previous test state on non-fatal errors
+    }
+  }, [project.id, project.localPath, service]);
+
+  useEffect(() => {
+    void refreshTestingState();
+  }, [refreshTestingState]);
+
+  const refreshMcpState = useCallback(async () => {
+    if (!service.listMcpServers) return;
+    try {
+      const servers = await service.listMcpServers();
+      setMcpServers(servers);
+    } catch {
+      // Ignore transient MCP list failures
+    }
+  }, [service]);
+
+  useEffect(() => {
+    void refreshMcpState();
+  }, [refreshMcpState]);
+
+  const handleSaveMcpServer = async (input: {
+    name: string;
+    transport: 'stdio' | 'http';
+    commandOrUrl: string;
+    argsJson: string;
+  }) => {
+    if (!service.saveMcpServer) return;
+    const saved = await service.saveMcpServer(input);
+    await refreshMcpState();
+    appendLog({
+      source: 'MCP',
+      level: 'info',
+      message: `Saved MCP server "${saved.name}" (${saved.transport}).`,
+    });
+    if (service.listMcpTools) {
+      try {
+        const tools = await service.listMcpTools(saved.id);
+        setMcpTools((prev) => [...prev.filter((t) => t.serverId !== saved.id), ...tools]);
+      } catch {
+        // Discovery can be retried via Tools button
+      }
+    }
+  };
+
+  const handleDiscoverMcpTools = async (serverId: string) => {
+    if (!service.listMcpTools) return;
+    try {
+      const tools = await service.listMcpTools(serverId);
+      setMcpTools((prev) => [...prev.filter((t) => t.serverId !== serverId), ...tools]);
+      appendLog({
+        source: 'MCP',
+        level: 'success',
+        message: `Discovered ${tools.length} tool(s) from MCP server.`,
+      });
+    } catch (err: any) {
+      appendLog({
+        source: 'MCP',
+        level: 'error',
+        message: typeof err === 'string' ? err : err?.message || 'Failed probing MCP server tools.',
+      });
+    }
+  };
+
+  const handleRunTestSuite = async (suite: { id: string; label: string; command: string }) => {
+    if (!service.runProjectTestSuite) {
+      handleRunTerminalCommand(suite.command);
+      return;
+    }
+    setRunningSuiteId(suite.id);
+    setInspectedHistoryRun(null);
+    try {
+      const result = await service.runProjectTestSuite(
+        project.id,
+        project.localPath,
+        suite.label,
+        suite.command
+      );
+      setActiveTestResult(result);
+      appendLog({
+        source: 'Testing',
+        level: result.testRun.status === 'passed' ? 'success' : 'error',
+        message: `${suite.label}: ${result.testRun.passedCount} passed, ${result.testRun.failedCount} failed.`,
+      });
+      await refreshTestingState();
+      void service
+        .getContributorProgression?.()
+        ?.then((nextProg) => {
+          if (nextProg) setProgression(nextProg);
+        })
+        .catch(() => {});
+    } catch (err: any) {
+      appendLog({
+        source: 'Testing',
+        level: 'error',
+        message: typeof err === 'string' ? err : err?.message || `Failed running ${suite.label}.`,
+      });
+    } finally {
+      setRunningSuiteId(null);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void service
+      .getContributorProgression?.()
+      ?.then((nextProg) => {
+        if (!cancelled && nextProg) setProgression(nextProg);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, service]);
+
   // Initial load of tree, git status, persisted tabs, policy problems, and indexer
   useEffect(() => {
     setSymbolCount(project.astSymbolCount);
     const nextProblems: WorkspaceProblem[] = [];
-    if (profile?.policyTier === 'strict') {
+    if (currentProfile?.policyTier === 'strict') {
       nextProblems.push({
         id: 'policy-strict',
         severity: 'info',
         source: 'Policy',
         message:
           'Strict AI Authorship Policy active: AI Partner assists with explanation and navigation only; commits and PRs must remain 100% human-authored.',
-        relativePath: profile.sourcePath || 'CONTRIBUTING.md',
+        relativePath: currentProfile.sourcePath || 'CONTRIBUTING.md',
       });
     }
     if (!project.isGitRepo) {
@@ -698,11 +1065,64 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const activeEditorTab = openTabs.find((t) => t.relativePath === activeFilePath) || null;
   const policyLabel =
-    profile?.policyTier === 'strict'
+    currentProfile?.policyTier === 'strict'
       ? 'Strict AI policy'
-      : profile?.policyTier === 'permissive'
+      : currentProfile?.policyTier === 'permissive'
       ? 'Permissive policy'
       : 'Standard AI policy';
+
+  const handleSaveContributionPolicy = async (draft: ContributionProfileRecord) => {
+    const saved = service.updateContributionProfile
+      ? await service.updateContributionProfile({
+          projectId: project.id,
+          policyTier: draft.policyTier,
+          allowAiCommitText: draft.allowAiCommitText,
+          allowAiPrText: draft.allowAiPrText,
+          sourcePath: draft.sourcePath,
+          rulesJson: draft.rulesJson,
+        })
+      : draft;
+    setCurrentProfile(saved);
+    onProfileUpdated?.(saved);
+    appendLog({
+      source: 'Policy',
+      level: 'info',
+      message: `Updated contribution policy tier to "${saved.policyTier}".`,
+    });
+  };
+
+  const handleStageFiles = async (paths: string[]) => {
+    if (!service.gitStageFiles) return;
+    await service.gitStageFiles(project.localPath, paths);
+    await refreshGit();
+  };
+
+  const handleUnstageFiles = async (paths: string[]) => {
+    if (!service.gitUnstageFiles) return;
+    await service.gitUnstageFiles(project.localPath, paths);
+    await refreshGit();
+  };
+
+  const handleCommitReviewed = async (message: string, humanAttested: boolean) => {
+    const commitFn = service.gitCommitReviewed;
+    if (!commitFn) {
+      throw new Error('Commit service is unavailable in this environment.');
+    }
+    const sha = await commitFn(project.id, project.localPath, message, humanAttested);
+    await refreshGit();
+    void service
+      .getContributorProgression?.()
+      ?.then((nextProg) => {
+        if (nextProg) setProgression(nextProg);
+      })
+      .catch(() => {});
+    appendLog({
+      source: 'Git',
+      level: 'success',
+      message: `Created human-authored commit ${sha} on ${project.activeBranch || 'HEAD'}.`,
+    });
+    return sha;
+  };
 
   return (
     <div className="flex flex-col h-screen w-screen bg-app-bg text-text-primary overflow-hidden">
@@ -728,7 +1148,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <PrimarySidebar
               activeTab={activeTab}
               project={{ ...project, astSymbolCount: symbolCount }}
-              profile={profile}
+              profile={currentProfile}
               fileTree={fileTree}
               openTabs={openTabs}
               activeFilePath={activeFilePath}
@@ -741,6 +1161,31 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               onReindexProject={() => void runIndex()}
               onRefreshGitStatus={() => void refreshGit()}
               onViewFileDiff={(rel) => void handleViewFileDiff(rel)}
+              onOpenCommitReview={() => setShowCommitReviewModal(true)}
+              onStageFile={(rel) => void handleStageFiles([rel])}
+              onUnstageFile={(rel) => void handleUnstageFiles([rel])}
+              discoveredSuites={discoveredSuites}
+              testRuns={testRuns}
+              runningSuiteId={runningSuiteId}
+              onRefreshTestSuites={() => void refreshTestingState()}
+              onRunTestSuite={(suite) => void handleRunTestSuite(suite)}
+              onInspectTestRun={(run) => {
+                setActiveTestResult(null);
+                setInspectedHistoryRun(run);
+              }}
+              mcpServers={mcpServers}
+              mcpTools={mcpTools}
+              onSaveMcpServer={handleSaveMcpServer}
+              onToggleMcpServer={async (id, enabled) => {
+                await service.toggleMcpServer?.(id, enabled);
+                await refreshMcpState();
+              }}
+              onDeleteMcpServer={async (id) => {
+                await service.deleteMcpServer?.(id);
+                setMcpTools((prev) => prev.filter((t) => t.serverId !== id));
+                await refreshMcpState();
+              }}
+              onDiscoverMcpTools={handleDiscoverMcpTools}
               onSearchText={(q) => service.searchWorkspaceText(project.localPath, q)}
               onSearchSymbols={(q) => service.queryIndexedSymbols(project.id, q)}
               onRunTerminalCommand={handleRunTerminalCommand}
@@ -869,12 +1314,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             ) : (
               <AiPartnerPanel
                 project={{ ...project, astSymbolCount: symbolCount }}
-                profile={profile}
+                profile={currentProfile}
                 llmConfig={llmConfig}
                 fileTree={fileTree}
                 openTabs={openTabs}
                 activeFile={activeEditorTab}
                 highlightRange={highlightRange}
+                mcpTools={mcpTools.filter((t) =>
+                  mcpServers.some((s) => s.id === t.serverId && s.enabled)
+                )}
                 initialPartnerMode={preferences?.partnerDefaultMode ?? 'teach'}
                 audioPreferences={
                   preferences
@@ -906,7 +1354,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         policy={policyLabel}
         branch={project.activeBranch || 'local'}
         model={llmConfig?.selectedModel || 'No model configured'}
-        level="New contributor"
+        level={progression?.level || 'New contributor'}
         indexStatus={
           isIndexing
             ? 'Indexing...'
@@ -914,6 +1362,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             ? `${symbolCount} symbols indexed`
             : 'Index ready'
         }
+        onClickPolicy={() => setShowPolicyModal(true)}
       />
 
       <QuickOpenModal
@@ -924,46 +1373,55 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         onQuerySymbols={(q) => service.queryIndexedSymbols(project.id, q)}
       />
 
-      {/* Policy Guide Modal */}
+      {/* Policy Editor & Tool Firewall Modal */}
       {showPolicyModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Contribution Policy"
-        >
-          <div className="w-full max-w-lg bg-app-surface border border-app-border rounded-2xl p-6 shadow-2xl text-text-primary">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-amber-400" />
-                <h2 className="text-lg font-bold">Contribution Policy &amp; Authorship</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPolicyModal(false)}
-                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-3 text-sm text-text-secondary">
-              <p>
-                <strong>Active Policy Tier:</strong>{' '}
-                <span className="text-amber-400 font-semibold">{policyLabel}</span>
-              </p>
-              <p className="text-text-secondary">
-                Bankai enforces the Human Authorship Invariant: AI assists strictly with reading,
-                architectural walkthroughs, and navigating call sites. Commit messages and PR
-                descriptions remain 100% human-authored.
-              </p>
-              {profile?.sourcePath && (
-                <p className="text-xs font-mono text-text-muted">
-                  Detected from: {profile.sourcePath}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
+        <PolicyEditorModal
+          projectId={project.id}
+          profile={currentProfile}
+          onSave={handleSaveContributionPolicy}
+          onClose={() => setShowPolicyModal(false)}
+        />
+      )}
+
+      {/* Policy-Enforced SCM Commit Review Modal */}
+      {showCommitReviewModal && (
+        <CommitReviewModal
+          projectName={project.name}
+          activeBranch={project.activeBranch || 'HEAD'}
+          profile={currentProfile}
+          gitStatus={gitStatus}
+          onStageFiles={handleStageFiles}
+          onUnstageFiles={handleUnstageFiles}
+          onLoadStagedDiff={() =>
+            service.gitStagedDiff
+              ? service.gitStagedDiff(project.localPath)
+              : Promise.resolve('')
+          }
+          onValidateCommitText={
+            service.validatePolicyText
+              ? (text) => service.validatePolicyText!(project.id, text, 'commit')
+              : undefined
+          }
+          onCommitReviewed={handleCommitReviewed}
+          onClose={() => setShowCommitReviewModal(false)}
+        />
+      )}
+
+      {/* Structured Test Results Modal */}
+      {(activeTestResult || inspectedHistoryRun) && (
+        <TestResultsModal
+          result={activeTestResult}
+          historyRun={inspectedHistoryRun}
+          isRunning={Boolean(runningSuiteId)}
+          onRerun={(suiteName, command) =>
+            void handleRunTestSuite({ id: command, label: suiteName, command })
+          }
+          onOpenInTerminal={(command) => handleRunTerminalCommand(command)}
+          onClose={() => {
+            setActiveTestResult(null);
+            setInspectedHistoryRun(null);
+          }}
+        />
       )}
 
       {/* Git File Diff Modal */}
