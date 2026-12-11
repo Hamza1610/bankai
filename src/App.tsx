@@ -308,10 +308,11 @@ export function App() {
           llmConfig={activeLlmConfig}
           preferences={preferences}
           onUpdatePreferences={handleUpdatePreferences}
+          onProfileUpdated={(nextProfile) => setActiveProfile(nextProfile)}
           voicePackReady={voicePackStatus?.status === "ready"}
           openAiPanelSeq={openAiPanelSeq}
           onOpenProject={() => setViewMode("launcher")}
-          onOpenSettings={() => openSettings("llm")}
+          onOpenSettings={(tab) => openSettings(tab || "llm")}
           onProjectSymbolCountChange={(count) =>
             setActiveProject((prev) => (prev ? { ...prev, astSymbolCount: count } : prev))
           }
