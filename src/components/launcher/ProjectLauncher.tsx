@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -6,16 +6,15 @@ import {
   ChevronRight,
   Clock,
   Folder,
-  GitBranch,
   Loader2,
   Settings,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { BankaiLogo } from '@/components/common/BrandIcons';
 import type { ActivityTab } from '@/components/common/ActivityBar';
 import { backendApi, isTauriRuntime, pickLocalDirectory } from '@/features/backend/tauriApi';
 import { formatRelativeTime } from '@/features/backend/relativeTime';
+import { getGitForgeClient, RemoteRepositoryItem } from '@/features/git-providers';
 import type {
   ActivityRecord,
   DirectoryListing,
@@ -40,6 +39,7 @@ export interface LauncherService {
   getHomeDir?: () => Promise<string>;
   listDirectory?: (path?: string) => Promise<DirectoryListing>;
   detectGitEnvironment?: () => Promise<GitEnvironmentInfo>;
+  listConnectedRepos?: () => Promise<RemoteRepositoryItem[]>;
 }
 
 const defaultLauncherService: LauncherService = {
@@ -65,6 +65,27 @@ const defaultLauncherService: LauncherService = {
           credentialHelper: null,
           connectedProviders: [],
         }),
+  listConnectedRepos: async () => {
+    if (!isTauriRuntime()) return [];
+    const accounts = await backendApi.listGitAccounts().catch(() => []);
+    if (accounts.length === 0) return [];
+    const results = await Promise.all(
+      accounts.map(async (acc) => {
+        try {
+          const token = acc.secretRef
+            ? (await backendApi.getSecret(acc.secretRef).catch(() => null)) || ''
+            : '';
+          if (!token) return [];
+          const client = getGitForgeClient(acc.provider);
+          if (!client.listAccessibleRepos) return [];
+          return await client.listAccessibleRepos(token, acc.instanceUrl);
+        } catch {
+          return [];
+        }
+      })
+    );
+    return results.flat();
+  },
 };
 
 interface ProjectLauncherProps {
@@ -82,20 +103,36 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
 }) => {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [expandedActivityGroups, setExpandedActivityGroups] = useState<Record<string, boolean>>({});
   const [homeDir, setHomeDir] = useState('');
   const [gitEnv, setGitEnv] = useState<GitEnvironmentInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isOpeningFolder, setIsOpeningFolder] = useState(false);
   const [isCloneModalOpen, setIsCloneModalOpen] = useState(false);
   const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+  const [connectedRepos, setConnectedRepos] = useState<RemoteRepositoryItem[]>([]);
+  const [loadingRepos, setLoadingRepos] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadConnectedRepositories = useCallback(async () => {
+    if (!service.listConnectedRepos) return;
+    setLoadingRepos(true);
+    try {
+      const repos = await service.listConnectedRepos();
+      setConnectedRepos(repos);
+    } catch {
+      setConnectedRepos([]);
+    } finally {
+      setLoadingRepos(false);
+    }
+  }, [service]);
 
   const refreshData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [recentProjects, recentActivities, detectedHome, detectedGit] = await Promise.all([
         service.listRecentProjects(),
-        service.listRecentActivities(15),
+        service.listRecentActivities(50),
         service.getHomeDir ? service.getHomeDir().catch(() => '') : Promise.resolve(''),
         service.detectGitEnvironment
           ? service.detectGitEnvironment().catch(() => null)
@@ -209,10 +246,32 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
     }
   };
 
-  const activeReadyProject =
-    projects.find((p) => p.isActive && p.status !== 'missing') ||
-    projects.find((p) => p.status !== 'missing') ||
-    null;
+  const groupedActivities = useMemo(() => {
+    const buckets = new Map<string, ActivityRecord[]>();
+    const sorted = [...activities].sort((a, b) => b.createdAt - a.createdAt);
+    for (const item of sorted) {
+      const key = item.projectId
+        ? `project:${item.projectId}`
+        : `global:${item.eventType}:${item.title}`;
+      const list = buckets.get(key);
+      if (list) {
+        list.push(item);
+      } else {
+        buckets.set(key, [item]);
+      }
+    }
+    return Array.from(buckets.entries())
+      .map(([key, items]) => ({
+        key,
+        latest: items[0],
+        earlier: items.slice(1),
+      }))
+      .sort((a, b) => b.latest.createdAt - a.latest.createdAt);
+  }, [activities]);
+
+  const toggleGroupHistory = (key: string) => {
+    setExpandedActivityGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const getToneClass = (tone: ActivityRecord['tone']) => {
     if (tone === 'success') return 'text-emerald-400';
@@ -236,18 +295,6 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          {gitEnv && gitEnv.gitInstalled && (
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-app-surface border border-app-border text-xs text-text-secondary">
-              <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{gitEnv.gitVersion}</span>
-              {gitEnv.connectedProviders.length > 0 && (
-                <span className="text-[#598cf2]">
-                  · {gitEnv.connectedProviders.length} forge connected
-                </span>
-              )}
-            </div>
-          )}
-
           <button
             type="button"
             onClick={() => onOpenSettings?.()}
@@ -294,6 +341,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                   onClick={() => {
                     setError(null);
                     setIsCloneModalOpen(true);
+                    void loadConnectedRepositories();
                   }}
                   className="w-full p-4 rounded-xl bg-app-surface border border-app-border hover:border-[#598cf2] flex items-center justify-between group transition-all text-left cursor-pointer"
                 >
@@ -302,9 +350,9 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                       <ArrowDown className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-base font-semibold text-text-primary">Clone repository from URL</h3>
+                      <h3 className="text-base font-semibold text-text-primary">Clone repository</h3>
                       <p className="text-xs text-text-muted mt-0.5">
-                        Clone GitHub, GitLab, Forgejo, Gitea, or any remote repo
+                        Browse connected repositories or clone any Git URL
                       </p>
                     </div>
                   </div>
@@ -435,43 +483,85 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
-                {activities.map((item, index) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => void handleActivityClick(item)}
-                    className={`w-full text-left p-2.5 -mx-2.5 rounded-xl hover:bg-app-elevated/70 transition-colors flex items-start justify-between gap-3 group cursor-pointer ${
-                      index < activities.length - 1 ? 'border-b border-app-border/70 pb-3' : ''
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-text-primary group-hover:text-[#598cf2] transition-colors truncate">
-                        {item.title}
-                      </p>
-                      {item.subtitle && (
-                        <p className={`text-xs mt-0.5 truncate ${getToneClass(item.tone)}`}>
-                          {item.subtitle}
-                        </p>
+                {groupedActivities.map((group, index) => {
+                  const item = group.latest;
+                  const isExpanded = Boolean(expandedActivityGroups[group.key]);
+                  return (
+                    <div
+                      key={group.key}
+                      className={
+                        index < groupedActivities.length - 1
+                          ? 'border-b border-app-border/70 pb-2'
+                          : ''
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleActivityClick(item)}
+                        className="w-full text-left p-2.5 -mx-2.5 rounded-xl hover:bg-app-elevated/70 transition-colors flex items-start justify-between gap-3 group cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-text-primary group-hover:text-[#598cf2] transition-colors truncate">
+                            {item.title}
+                          </p>
+                          {item.subtitle && (
+                            <p className={`text-xs mt-0.5 truncate ${getToneClass(item.tone)}`}>
+                              {item.subtitle}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs text-text-muted">
+                            {formatRelativeTime(item.createdAt)}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-[#525b6e] group-hover:text-[#598cf2] transition-colors" />
+                        </div>
+                      </button>
+
+                      {group.earlier.length > 0 && (
+                        <div className="mt-0.5 mb-1">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleGroupHistory(group.key)}
+                            className="text-[11px] text-text-muted hover:text-[#598cf2] transition-colors cursor-pointer"
+                          >
+                            {isExpanded
+                              ? 'Hide earlier activity'
+                              : `+${group.earlier.length} earlier event${group.earlier.length > 1 ? 's' : ''}`}
+                          </button>
+                          {isExpanded && (
+                            <div className="mt-1.5 pl-3 border-l border-app-border space-y-1">
+                              {group.earlier.map((prevItem) => (
+                                <button
+                                  key={prevItem.id}
+                                  type="button"
+                                  onClick={() => void handleActivityClick(prevItem)}
+                                  className="w-full text-left py-1 px-2 rounded-lg hover:bg-app-elevated/50 flex items-center justify-between gap-2 text-xs text-text-secondary cursor-pointer"
+                                >
+                                  <span className="truncate">{prevItem.title}</span>
+                                  <span className="text-[11px] text-text-muted shrink-0">
+                                    {formatRelativeTime(prevItem.createdAt)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-xs text-text-muted">
-                        {formatRelativeTime(item.createdAt)}
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-[#525b6e] group-hover:text-[#598cf2] transition-colors" />
-                    </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Footer Bar */}
-      <div className="w-full pt-6 border-t border-app-border">
-        <div className="flex items-center justify-between text-sm text-text-muted">
-          {onBack ? (
+      {/* Optional Back Navigation */}
+      {onBack && (
+        <div className="w-full pt-6 border-t border-app-border">
+          <div className="flex items-center justify-start">
             <button
               type="button"
               onClick={onBack}
@@ -479,24 +569,9 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
             >
               Back
             </button>
-          ) : (
-            <span className="text-xs text-text-muted">
-              Local projects and SQLite history remain strictly on this device.
-            </span>
-          )}
-
-          {activeReadyProject && (
-            <button
-              type="button"
-              onClick={() => void handleOpenRecentProject(activeReadyProject)}
-              className="px-6 py-2.5 rounded-xl bg-[#4b7beb] hover:bg-[#3d6bd6] text-white font-semibold text-sm transition-all shadow-md active:scale-95 flex items-center gap-2 cursor-pointer ml-auto"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>Launch {activeReadyProject.name}</span>
-            </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       <CloneRepositoryModal
         isOpen={isCloneModalOpen}
@@ -504,7 +579,9 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
         onBrowseDirectory={service.pickDirectory}
         onListDirectory={service.listDirectory}
         defaultHomeDir={homeDir}
-        gitEnv={gitEnv}
+        connectedProviders={gitEnv?.connectedProviders || []}
+        connectedRepos={connectedRepos}
+        loadingRepos={loadingRepos}
         onClone={service.cloneRepository}
         onClonedSuccess={(project) => {
           setIsCloneModalOpen(false);
