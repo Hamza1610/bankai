@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { Workspace, WorkspaceService } from '@/components/workspace/Workspace';
 import { DEFAULT_APP_PREFERENCES } from '@/components/settings/SettingsPage';
@@ -402,5 +402,367 @@ describe('Workspace IDE Shell (Phase 3)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Open Terminal in Editor Tab/i }));
     expect(screen.getByRole('tab', { name: /^Terminal$/i })).toBeInTheDocument();
     expect(screen.getByLabelText('Editor Terminal Viewport')).toBeInTheDocument();
+  });
+
+  it('displays dynamic contributor progression and edits/saves contribution policy live', async () => {
+    localStorage.clear();
+    const updateContributionProfile = vi.fn().mockResolvedValue({
+      id: 'prof-1',
+      projectId: 'proj-btc',
+      policyTier: 'permissive',
+      allowAiCommitText: true,
+      allowAiPrText: false,
+      sourcePath: 'Manual policy override',
+      rulesJson: JSON.stringify({
+        strictHumanAuthorship: false,
+        blockedTools: ['dispatch_subagent'],
+        blockedPatterns: ['WIP DO NOT MERGE'],
+      }),
+      updatedAt: Date.now(),
+    });
+    const service = createWorkspaceService({
+      updateContributionProfile,
+      getContributorProgression: vi.fn().mockResolvedValue({
+        level: 'Explorer',
+        score: 48,
+        projectCount: 2,
+        chatTurns: 4,
+        testsPassed: 1,
+        commitsReviewed: 0,
+        nextLevel: 'Active contributor',
+        nextThreshold: 120,
+      }),
+    });
+    const onProfileUpdated = vi.fn();
+
+    render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        onProfileUpdated={onProfileUpdated}
+        service={service}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Explorer')).toBeInTheDocument();
+    });
+
+    // Click policy pill in StatusBar to open Contribution Policy & Tool Firewall Editor
+    fireEvent.click(screen.getByRole('button', { name: /Strict AI policy/i }));
+    expect(
+      screen.getByRole('dialog', { name: 'Contribution Policy' })
+    ).toBeInTheDocument();
+
+    // Test the authorship rule screener inside the modal
+    fireEvent.change(screen.getByLabelText(/Test Authorship Rule Validator/i), {
+      target: { value: 'Fix bug\nCo-Authored-By: Claude' },
+    });
+    expect(screen.getByText(/AI Co-Authored-By trailer/i)).toBeInTheDocument();
+
+    // Switch to Permissive Policy, block dispatch_subagent, enter custom phrase, and Save
+    fireEvent.click(screen.getByRole('button', { name: /Permissive Policy/i }));
+    fireEvent.click(screen.getByLabelText('dispatch_subagent'));
+    fireEvent.change(screen.getByLabelText(/Custom Blocked Commit/i), {
+      target: { value: 'WIP DO NOT MERGE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Policy/i }));
+
+    await waitFor(() => {
+      expect(updateContributionProfile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: 'proj-btc',
+          policyTier: 'permissive',
+        })
+      );
+    });
+    expect(onProfileUpdated).toHaveBeenCalledWith(
+      expect.objectContaining({ policyTier: 'permissive' })
+    );
+    expect(screen.getByRole('button', { name: /Permissive policy/i })).toBeInTheDocument();
+  });
+
+  it('stages changes and enforces human authorship policy in CommitReviewModal', async () => {
+    localStorage.clear();
+    let statusRows: Array<{ status: string; relativePath: string; staged: boolean }> = [
+      { status: 'M', relativePath: 'src/validation.cpp', staged: false },
+    ];
+    const gitStageFiles = vi.fn().mockImplementation(async (_root: string, paths: string[]) => {
+      statusRows = statusRows.map((row) =>
+        paths.includes(row.relativePath) ? { ...row, status: 'M', staged: true } : row
+      );
+    });
+    const gitCommitReviewed = vi.fn().mockResolvedValue('9f2a1c3');
+    const getContributorProgression = vi
+      .fn()
+      .mockResolvedValueOnce({
+        level: 'New contributor',
+        score: 10,
+        projectCount: 1,
+        chatTurns: 0,
+        testsPassed: 0,
+        commitsReviewed: 0,
+        nextLevel: 'Explorer',
+        nextThreshold: 30,
+      })
+      .mockResolvedValue({
+        level: 'Explorer',
+        score: 35,
+        projectCount: 1,
+        chatTurns: 0,
+        testsPassed: 0,
+        commitsReviewed: 1,
+        nextLevel: 'Active contributor',
+        nextThreshold: 120,
+      });
+
+    const service = createWorkspaceService({
+      gitWorkspaceStatus: vi.fn().mockImplementation(async () => statusRows),
+      gitStageFiles,
+      gitStagedDiff: vi.fn().mockResolvedValue('diff --git a/src/validation.cpp b/src/validation.cpp\n+return 42;'),
+      validatePolicyText: vi.fn().mockResolvedValue({
+        allowed: true,
+        issues: [],
+        policyTier: 'strict',
+      }),
+      gitCommitReviewed,
+      getContributorProgression,
+    });
+
+    render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Source Control' }));
+    await waitFor(() => {
+      expect(screen.getByText('src/validation.cpp')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Review & Commit/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Commit Review' });
+    expect(dialog).toBeInTheDocument();
+
+    // Stage file inside Commit Review Modal
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stage src/validation.cpp' }));
+    await waitFor(() => {
+      expect(gitStageFiles).toHaveBeenCalledWith('/home/dev/src/bitcoin', ['src/validation.cpp']);
+      expect(screen.getByText(/Staged Changes \(1\)/i)).toBeInTheDocument();
+    });
+
+    // AI attribution text is blocked cleanly under strict policy
+    const msgInput = screen.getByLabelText(/Human-Authored Commit Message/i);
+    fireEvent.change(msgInput, {
+      target: { value: 'mempool: fee update\n\nCo-Authored-By: Claude' },
+    });
+    expect(screen.getByText(/AI Co-Authored-By trailer/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm & Commit/i })).toBeDisabled();
+
+    // Human-authored commit + attestation enables Confirm & Commit and updates progression
+    fireEvent.change(msgInput, {
+      target: { value: 'mempool: validate empty package before calculating fees' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: /human contributor/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Commit/i }));
+
+    await waitFor(() => {
+      expect(gitCommitReviewed).toHaveBeenCalledWith(
+        'proj-btc',
+        '/home/dev/src/bitcoin',
+        'mempool: validate empty package before calculating fees',
+        true
+      );
+      expect(screen.getByText('9f2a1c3')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      expect(screen.getByText('Explorer')).toBeInTheDocument();
+    });
+  });
+
+  it('discovers test suites, runs tests into TestResultsModal, and syncs layout dimensions to SQLite', async () => {
+    localStorage.clear();
+    const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
+    const runProjectTestSuite = vi.fn().mockResolvedValue({
+      testRun: {
+        id: 'run-1',
+        projectId: 'proj-btc',
+        suiteName: 'Rust Cargo Tests',
+        command: 'cargo test',
+        status: 'passed',
+        passedCount: 28,
+        failedCount: 0,
+        durationMs: 142,
+        createdAt: Date.now(),
+      },
+      command: 'cargo test',
+      exitCode: 0,
+      rawOutput: 'test result: ok. 28 passed; 0 failed;',
+      cases: [
+        { name: 'policy::tests::rejects_ai', status: 'passed', detail: null },
+        { name: 'db::tests::enforces_constraints', status: 'passed', detail: null },
+      ],
+    });
+    const service = createWorkspaceService({
+      discoverTestSuites: vi.fn().mockResolvedValue([
+        {
+          id: 'cargo-test',
+          label: 'Rust Cargo Tests',
+          command: 'cargo test',
+          framework: 'cargo',
+          cases: ['src-tauri/src/policy.rs'],
+        },
+      ]),
+      runProjectTestSuite,
+      listTestRuns: vi.fn().mockResolvedValue([]),
+      getWorkspaceLayout: vi.fn().mockResolvedValue({
+        projectId: 'proj-btc',
+        activeSidebarTab: 'testing',
+        sidebarOpen: true,
+        aiPanelOpen: true,
+        bottomPanelOpen: true,
+        activeBottomTab: 'terminal',
+        activeChatSessionId: null,
+        sidebarWidthPx: 290,
+        aiPanelWidthPx: 390,
+        bottomPanelHeightPx: 240,
+        updatedAt: Date.now(),
+      }),
+      saveWorkspaceLayout,
+    });
+
+    render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Rust Cargo Tests')).toBeInTheDocument();
+    });
+
+    // Hydrated pixel dimensions from SQLite layout record
+    expect(screen.getByLabelText('Primary Sidebar')).toHaveStyle({ width: '290px' });
+    expect(screen.getByLabelText('AI Partner Panel')).toHaveStyle({ width: '390px' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run Rust Cargo Tests' }));
+
+    await waitFor(() => {
+      expect(runProjectTestSuite).toHaveBeenCalledWith(
+        'proj-btc',
+        '/home/dev/src/bitcoin',
+        'Rust Cargo Tests',
+        'cargo test'
+      );
+      expect(screen.getByRole('dialog', { name: 'Test Results' })).toBeInTheDocument();
+    });
+
+    const dialog = screen.getByRole('dialog', { name: 'Test Results' });
+    expect(within(dialog).getByText('policy::tests::rejects_ai')).toBeInTheDocument();
+    expect(within(dialog).getByText('28')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close test results' }));
+
+    await waitFor(() => {
+      expect(saveWorkspaceLayout).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: 'proj-btc',
+          sidebarWidthPx: 290,
+          aiPanelWidthPx: 390,
+          bottomPanelHeightPx: 240,
+        })
+      );
+    });
+  });
+
+  it('registers external MCP servers and discovers tools in Extensions view', async () => {
+    localStorage.clear();
+    let storedServers: Array<{
+      id: string;
+      name: string;
+      transport: 'stdio' | 'http';
+      commandOrUrl: string;
+      argsJson: string;
+      enabled: boolean;
+      createdAt: number;
+    }> = [];
+
+    const saveMcpServer = vi.fn().mockImplementation(async (input) => {
+      const created = {
+        id: 'mcp-github',
+        name: input.name,
+        transport: input.transport,
+        commandOrUrl: input.commandOrUrl,
+        argsJson: input.argsJson,
+        enabled: true,
+        createdAt: Date.now(),
+      };
+      storedServers = [created];
+      return created;
+    });
+
+    const listMcpTools = vi.fn().mockResolvedValue([
+      {
+        serverId: 'mcp-github',
+        serverName: 'github',
+        name: 'lookup_issue',
+        description: 'Reads issue metadata',
+        inputSchemaJson: '{}',
+      },
+    ]);
+
+    const service = createWorkspaceService({
+      listMcpServers: vi.fn().mockImplementation(async () => storedServers),
+      saveMcpServer,
+      listMcpTools,
+    });
+
+    render(
+      <Workspace
+        project={makeProject()}
+        profile={makeProfile()}
+        llmConfig={null}
+        onOpenProject={() => {}}
+        onOpenSettings={() => {}}
+        service={service}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Extensions' }));
+    expect(screen.getByText(/MCP HOST BRIDGE/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP Server' }));
+    fireEvent.change(screen.getByLabelText('MCP Server Name'), {
+      target: { value: 'github' },
+    });
+    fireEvent.change(screen.getByLabelText('MCP Command or URL'), {
+      target: { value: 'http://127.0.0.1:8080/mcp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP Server' }));
+
+    await waitFor(() => {
+      expect(saveMcpServer).toHaveBeenCalledWith({
+        name: 'github',
+        transport: 'http',
+        commandOrUrl: 'http://127.0.0.1:8080/mcp',
+        argsJson: '[]',
+      });
+      expect(screen.getByText('lookup_issue')).toBeInTheDocument();
+    });
   });
 });
