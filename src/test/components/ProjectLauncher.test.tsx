@@ -89,7 +89,8 @@ describe('ProjectLauncher & Relative Time (Phase 2)', () => {
 
     expect(screen.getByText('PROJECT LAUNCHER')).toBeInTheDocument();
     expect(screen.getByText('Open Source Contribution Environment')).toBeInTheDocument();
-    expect(screen.getByText('git version 2.43.0')).toBeInTheDocument();
+    expect(screen.queryByText('git version 2.43.0')).not.toBeInTheDocument();
+    expect(screen.queryByText(/SQLite history remain strictly/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Launch bitcoin\/bitcoin/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/3,420 AST symbols parsed/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/STEP 4 OF 4/i)).not.toBeInTheDocument();
@@ -223,7 +224,7 @@ describe('ProjectLauncher & Relative Time (Phase 2)', () => {
       expect(screen.getByText(/No recent repositories yet/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Clone repository from URL/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Clone repository/i }));
 
     fireEvent.change(screen.getByLabelText(/REPOSITORY URL/i), {
       target: { value: 'https://git.internal.dev/team/core.git' },
@@ -287,6 +288,137 @@ describe('ProjectLauncher & Relative Time (Phase 2)', () => {
     await waitFor(() => {
       expect(removeMock).toHaveBeenCalledWith('proj-missing');
       expect(screen.getByText(/No recent repositories yet/i)).toBeInTheDocument();
+    });
+  });
+
+  it('groups duplicate project activities under the latest updated timestamp with expandable history', async () => {
+    const now = Date.now();
+    const proj1 = makeProject({ id: 'proj-1', name: 'bitcoin/bitcoin' });
+    const proj2 = makeProject({
+      id: 'proj-2',
+      name: 'bankai/core',
+      localPath: '/home/dev/src/bankai',
+      isActive: false,
+    });
+
+    const olderOpen = makeActivity({
+      id: 'act-old-1',
+      projectId: 'proj-1',
+      eventType: 'project_opened',
+      title: 'Opened bitcoin/bitcoin earlier',
+      subtitle: 'Branch: master',
+      createdAt: now - 3 * 60 * 60 * 1000,
+    });
+    const olderIndex = makeActivity({
+      id: 'act-old-2',
+      projectId: 'proj-1',
+      eventType: 'indexed',
+      title: 'Indexed bitcoin/bitcoin symbols',
+      subtitle: '3,420 AST symbols parsed',
+      createdAt: now - 2 * 60 * 60 * 1000,
+    });
+    const latestOpen = makeActivity({
+      id: 'act-latest',
+      projectId: 'proj-1',
+      eventType: 'project_opened',
+      title: 'Opened bitcoin/bitcoin latest',
+      subtitle: 'Branch: master',
+      createdAt: now - 20_000,
+    });
+    const otherProjAct = makeActivity({
+      id: 'act-proj2',
+      projectId: 'proj-2',
+      eventType: 'project_opened',
+      title: 'Opened bankai/core',
+      subtitle: 'Branch: main',
+      createdAt: now - 45 * 60 * 1000,
+    });
+
+    const service = createService({
+      listRecentProjects: vi.fn().mockResolvedValue([proj1, proj2]),
+      listRecentActivities: vi
+        .fn()
+        .mockResolvedValue([olderOpen, latestOpen, olderIndex, otherProjAct]),
+    });
+
+    render(<ProjectLauncher onLaunchProject={() => {}} service={service} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Opened bitcoin/bitcoin latest')).toBeInTheDocument();
+    });
+
+    // Only the latest activity per project shows by default
+    expect(screen.getByText('Opened bankai/core')).toBeInTheDocument();
+    expect(screen.queryByText('Opened bitcoin/bitcoin earlier')).not.toBeInTheDocument();
+    expect(screen.queryByText('Indexed bitcoin/bitcoin symbols')).not.toBeInTheDocument();
+
+    // Expanding earlier history reveals the collapsed events on demand
+    fireEvent.click(screen.getByRole('button', { name: '+2 earlier events' }));
+    expect(screen.getByText('Opened bitcoin/bitcoin earlier')).toBeInTheDocument();
+    expect(screen.getByText('Indexed bitcoin/bitcoin symbols')).toBeInTheDocument();
+  });
+
+  it('browses connected account repositories for 1-click clone alongside manual Git URL fallback', async () => {
+    const onLaunchProject = vi.fn();
+    const clonedProject = makeProject({
+      id: 'proj-gh-1',
+      name: 'octocat/bankai-core',
+      localPath: '/home/dev/projects/bankai-core',
+    });
+
+    const service = createService({
+      getHomeDir: vi.fn().mockResolvedValue('/home/dev'),
+      listConnectedRepos: vi.fn().mockResolvedValue([
+        {
+          id: '101',
+          fullName: 'octocat/bankai-core',
+          cloneUrl: 'https://github.com/octocat/bankai-core.git',
+          defaultBranch: 'main',
+          isPrivate: false,
+          description: 'Core workspace',
+          provider: 'github',
+        },
+        {
+          id: '102',
+          fullName: 'team/payments-api',
+          cloneUrl: 'https://gitlab.example.org/team/payments-api.git',
+          defaultBranch: 'main',
+          isPrivate: true,
+          provider: 'gitlab',
+        },
+      ]),
+      cloneRepository: vi.fn().mockResolvedValue(clonedProject),
+    });
+
+    render(<ProjectLauncher onLaunchProject={onLaunchProject} service={service} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/No recent repositories yet/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Clone repository/i }));
+
+    // Connected repositories render alongside the manual REPOSITORY URL input
+    expect(await screen.findByText('octocat/bankai-core')).toBeInTheDocument();
+    expect(screen.getByText('team/payments-api')).toBeInTheDocument();
+    expect(screen.getByLabelText(/REPOSITORY URL/i)).toBeInTheDocument();
+
+    // Filter repositories and click 1-click Clone
+    fireEvent.change(screen.getByLabelText('Filter your repositories'), {
+      target: { value: 'bankai' },
+    });
+    expect(screen.queryByText('team/payments-api')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clone octocat/bankai-core' }));
+
+    await waitFor(() => {
+      expect(service.cloneRepository).toHaveBeenCalledWith(
+        'https://github.com/octocat/bankai-core.git',
+        '/home/dev/projects/bankai-core',
+        'main',
+        'github'
+      );
+      expect(onLaunchProject).toHaveBeenCalledWith(clonedProject);
     });
   });
 });
