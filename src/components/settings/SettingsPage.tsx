@@ -1138,18 +1138,53 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                   <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-text-primary">Audio devices</h3>
+                      <h3 className="text-base font-semibold text-text-primary">Audio devices &amp; voice mode</h3>
                       <p className="text-xs text-text-muted mt-1">
-                        Input: {preferences.audioInputDevice} · Output: {preferences.audioOutputDevice}
+                        Input: {preferences.audioInputDevice} · Output: {preferences.audioOutputDevice} · Mode:{' '}
+                        {preferences.voiceGuidanceEnabled ? 'Voice guidance' : 'Text only'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void openAudioConfigure()}
-                      className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
-                    >
-                      Configure
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        aria-label="Voice mode preference"
+                        value={
+                          !preferences.voiceGuidanceEnabled
+                            ? 'text-only'
+                            : (() => {
+                                try {
+                                  return localStorage.getItem('bankai.voiceMode') || 'guidance';
+                                } catch {
+                                  return 'guidance';
+                                }
+                              })()
+                        }
+                        onChange={(e) => {
+                          const mode = e.target.value as 'guidance' | 'push-to-talk' | 'text-only';
+                          try {
+                            localStorage.setItem('bankai.voiceMode', mode);
+                          } catch {
+                            // Ignore restricted storage
+                          }
+                          void updatePrefs({ voiceGuidanceEnabled: mode !== 'text-only' });
+                        }}
+                        style={{
+                          color: preferences.theme === 'light' ? '#111827' : '#f8f9fa',
+                          backgroundColor: preferences.theme === 'light' ? '#ffffff' : '#14171f',
+                        }}
+                        className="px-3 py-2 rounded-lg border border-app-border text-xs font-medium cursor-pointer"
+                      >
+                        <option value="guidance">Continuous Guidance</option>
+                        <option value="push-to-talk">Push-to-talk</option>
+                        <option value="text-only">Text only</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => void openAudioConfigure()}
+                        className="px-4 py-2 rounded-lg bg-app-elevated hover:bg-app-elevated border border-app-border text-xs font-medium text-text-primary cursor-pointer"
+                      >
+                        Configure
+                      </button>
+                    </div>
                   </div>
 
                   <div className="p-5 rounded-xl bg-app-surface border border-app-border flex items-center justify-between gap-4">
