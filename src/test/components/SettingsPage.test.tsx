@@ -475,6 +475,14 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
       expect(calls.savePrefs.some((p) => p.partnerDefaultMode === 'critical')).toBe(true);
     });
 
+    const voiceModeSelect = screen.getByLabelText('Voice mode preference') as HTMLSelectElement;
+    fireEvent.change(voiceModeSelect, { target: { value: 'push-to-talk' } });
+    expect(localStorage.getItem('bankai.voiceMode')).toBe('push-to-talk');
+    await waitFor(() => {
+      expect(calls.savePrefs.some((p) => p.voiceGuidanceEnabled === true)).toBe(true);
+    });
+    localStorage.removeItem('bankai.voiceMode');
+
     const shortcutCard = screen.getByRole('heading', { name: 'Activation shortcut' }).closest('div')?.parentElement as HTMLElement;
     fireEvent.click(within(shortcutCard).getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Alt + M' }));
@@ -581,7 +589,7 @@ describe('SettingsPage (6-tab Settings UI & Real APIs)', () => {
       render(<SettingsHarness initialTab="voice" service={service} />);
 
       const audioCard = screen
-        .getByRole('heading', { name: 'Audio devices' })
+        .getByRole('heading', { name: 'Audio devices & voice mode' })
         .closest('div')?.parentElement as HTMLElement;
       fireEvent.click(within(audioCard).getByRole('button', { name: 'Configure' }));
 
