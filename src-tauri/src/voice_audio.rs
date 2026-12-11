@@ -105,30 +105,42 @@ pub fn has_pulse_capture_binary() -> bool {
 }
 
 pub fn spawn_parec_stream(device_hint: Option<&str>) -> Result<Child, String> {
-    let mut cmd = Command::new("parec");
-    cmd.args([
-        "--rate=16000",
-        "--channels=1",
-        "--format=s16le",
-        "--raw",
-        "--latency-msec=60",
-    ]);
-
-    if let Some(hint) = device_hint {
-        let trimmed = hint.trim();
-        if !trimmed.is_empty()
-            && !trimmed.eq_ignore_ascii_case("System microphone")
-            && !trimmed.eq_ignore_ascii_case("System microphone (default)")
-            && !trimmed.eq_ignore_ascii_case("default")
-            && !trimmed.contains(' ')
-        {
-            cmd.arg(format!("--device={trimmed}"));
-        }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = device_hint;
+        return Err(
+            "NATIVE_CAPTURE_UNAVAILABLE: PulseAudio capture is only active on Linux; Web Audio capture is used on this OS."
+                .to_string(),
+        );
     }
 
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.spawn()
-        .map_err(|e| format!("NATIVE_CAPTURE_UNAVAILABLE: Could not launch parec ({e})"))
+    #[cfg(target_os = "linux")]
+    {
+        let mut cmd = Command::new("parec");
+        cmd.args([
+            "--rate=16000",
+            "--channels=1",
+            "--format=s16le",
+            "--raw",
+            "--latency-msec=60",
+        ]);
+
+        if let Some(hint) = device_hint {
+            let trimmed = hint.trim();
+            if !trimmed.is_empty()
+                && !trimmed.eq_ignore_ascii_case("System microphone")
+                && !trimmed.eq_ignore_ascii_case("System microphone (default)")
+                && !trimmed.eq_ignore_ascii_case("default")
+                && !trimmed.contains(' ')
+            {
+                cmd.arg(format!("--device={trimmed}"));
+            }
+        }
+
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.spawn()
+            .map_err(|e| format!("NATIVE_CAPTURE_UNAVAILABLE: Could not launch parec ({e})"))
+    }
 }
 
 impl NativeMicRecorder {
@@ -291,30 +303,41 @@ pub fn play_native_wav_bytes_blocking(wav_bytes: &[u8]) -> Result<(), String> {
         return Err("Invalid WAV buffer (too short).".to_string());
     }
 
-    let mut child = Command::new("pacat")
-        .args(["--playback", "--file-format=wav"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("NATIVE_PLAYBACK_UNAVAILABLE: Could not launch pacat ({e})"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(wav_bytes)
-            .map_err(|e| format!("Failed writing audio bytes to pacat: {e}"))?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        return Err(
+            "NATIVE_PLAYBACK_UNAVAILABLE: PulseAudio pacat playback is only used on Linux; falling back to Web Audio playback."
+                .to_string(),
+        );
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for pacat playback: {e}"))?;
+    #[cfg(target_os = "linux")]
+    {
+        let mut child = Command::new("pacat")
+            .args(["--playback", "--file-format=wav"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("NATIVE_PLAYBACK_UNAVAILABLE: Could not launch pacat ({e})"))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("PulseAudio playback failed: {}", stderr.trim()));
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(wav_bytes)
+                .map_err(|e| format!("Failed writing audio bytes to pacat: {e}"))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Failed waiting for pacat playback: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("PulseAudio playback failed: {}", stderr.trim()));
+        }
+
+        Ok(())
     }
-
-    Ok(())
 }
 
 pub fn synthesize_piper_wav_blocking(
