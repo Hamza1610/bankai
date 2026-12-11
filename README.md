@@ -1,6 +1,22 @@
-# Bankai — Open Source Contribution Environment
+# Bankai — Open Source Contribution Environment (`v1.0.0`)
 
 Bankai is a desktop **Open Source Contribution Environment** built with **Tauri 2**, **React 18**, **TypeScript**, and **Rust**. Rather than acting as an autonomous code generator that writes patches on your behalf, Bankai pairs a local IDE workspace (multi-tab editor, symbol call-graph indexer, embedded `portable-pty` terminals, and Git diff inspector) with a **policy-aware AI Partner** (`Teach`, `Critical`, and `Peer` modes) and a **local-first neural voice pipeline** (`Piper TTS` + `Whisper tiny.en`).
+
+## Download Installers (`v1.0.0`)
+
+Download the installer for your operating system directly from **[GitHub Releases (`v1.0.0`)](https://github.com/Hamza1610/bankai/releases/latest)** *(maintained by Muhammad Hamza · [@Hamza1610](https://github.com/Hamza1610); local Windows/Linux builds are also staged under `releases/`)*:
+
+| Operating System | Architecture | Installer / Package | Direct Release Asset (`v1.0.0`) |
+| :--- | :--- | :--- | :--- |
+| **Windows** | `x86_64` | NSIS Setup (`.exe`) | [`bankai_1.0.0_x64-setup.exe`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_x64-setup.exe) |
+| **Windows** | `x86_64` | MSI Installer (`.msi`) | [`bankai_1.0.0_x64_en-US.msi`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_x64_en-US.msi) |
+| **macOS** | Apple Silicon (`arm64`) | Disk Image (`.dmg`) | [`bankai_1.0.0_aarch64.dmg`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_aarch64.dmg) |
+| **macOS** | Intel (`x86_64`) | Disk Image (`.dmg`) | [`bankai_1.0.0_x64.dmg`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_x64.dmg) |
+| **Linux (Debian/Ubuntu)** | `amd64` | Debian Package (`.deb`) | [`bankai_1.0.0_amd64.deb`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_amd64.deb) |
+| **Linux (Fedora/RHEL)** | `x86_64` | RPM Package (`.rpm`) | [`bankai-1.0.0-1.x86_64.rpm`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai-1.0.0-1.x86_64.rpm) |
+| **Linux (Portable)** | `amd64` | AppImage (`.AppImage`) | [`bankai_1.0.0_amd64.AppImage`](https://github.com/Hamza1610/bankai/releases/download/v1.0.0/bankai_1.0.0_amd64.AppImage) |
+
+> **Automated Multi-OS Releases**: Pushing a tag such as `v1.0.0` triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml) to compile native installers for Windows, macOS (Apple Silicon + Intel), and Linux automatically and attach all binaries to the GitHub Release.
 
 ## Core Principles
 
@@ -61,13 +77,59 @@ cd src-tauri && cargo test --lib && cd ..
 npm run tauri dev
 ```
 
+## Compile From Source (Windows, macOS, Linux)
+
+All targets require **Node.js 18+**, **npm**, and **Rust (`rustc >= 1.75.0`, `cargo`)**.
+
+### Windows (`x86_64`)
+1. Install **Microsoft C++ Build Tools** (Desktop development with C++) and **WebView2 Runtime** (preinstalled on Windows 10/11).
+2. Run:
+   ```powershell
+   npm install
+   npm run tauri build
+   ```
+3. Installers are emitted under:
+   - `src-tauri/target/release/bundle/nsis/bankai_1.0.0_x64-setup.exe`
+   - `src-tauri/target/release/bundle/msi/bankai_1.0.0_x64_en-US.msi`
+
+### Linux (Ubuntu / Debian / Fedora)
+1. Install Tauri 2 system libraries + PulseAudio CLI tools for native mic & WAV output:
+   ```bash
+   sudo apt update && sudo apt install -y \
+     libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+     patchelf libssl-dev libgtk-3-dev build-essential pulseaudio-utils
+   ```
+2. Build packages *(inside containers or WSL2 without `/dev/fuse`, prefix with `APPIMAGE_EXTRACT_AND_RUN=1`)*:
+   ```bash
+   npm install
+   npm run tauri build
+   ```
+3. Packages are emitted under:
+   - `src-tauri/target/release/bundle/deb/bankai_1.0.0_amd64.deb`
+   - `src-tauri/target/release/bundle/rpm/bankai-1.0.0-1.x86_64.rpm`
+   - `src-tauri/target/release/bundle/appimage/bankai_1.0.0_amd64.AppImage`
+
+### macOS (Apple Silicon & Intel)
+1. Install Xcode Command Line Tools (`xcode-select --install`).
+2. Add Rust targets if cross-compiling between Apple Silicon and Intel:
+   ```bash
+   rustup target add aarch64-apple-darwin x86_64-apple-darwin
+   ```
+3. Build `.app` & `.dmg` installer:
+   ```bash
+   npm install
+   npm run tauri build -- --target aarch64-apple-darwin   # Apple Silicon
+   npm run tauri build -- --target x86_64-apple-darwin    # Intel
+   ```
+4. Disk images are emitted under `src-tauri/target/<target>/release/bundle/dmg/`.
+
 ## Documentation (`docs/`)
 
 Every subsystem is documented in detail under [`docs/`](./docs/):
 
 1. [Overview, Philosophy & Onboarding](./docs/01-overview-and-philosophy.md) — Human authorship invariant, partner personas, contribution tiers, and 4-step wizard
 2. [Architecture & Technology Stack](./docs/02-architecture-and-tech-stack.md) — Tauri IPC boundary, dual runtime support, security model, and technology rationale
-3. [Database Schema & Encrypted Vault](./docs/03-database-and-storage.md) — SQLite migrations (`001`–`003`), ER diagram, and `bankai.vault` encryption
+3. [Database Schema & Encrypted Vault](./docs/03-database-and-storage.md) — SQLite migrations (`001`–`005`), ER diagram, and `bankai.vault` encryption
 4. [IDE Workspace, Indexer & Terminal](./docs/04-ide-workspace-and-indexer.md) — Code editor, call-graph indexing, `#4066b3` highlights, `portable-pty`, and split resizing
 5. [AI Partner Orchestrator & Multi-Provider LLM](./docs/05-ai-orchestrator-and-providers.md) — Anthropic, OpenAI, Gemini, Ollama, Custom APIs, bounded tool loop, and async subagent inbox
 6. [Voice Pipeline & Local Neural Voice Pack](./docs/06-voice-pipeline-and-audio.md) — Native Piper TTS, Whisper tiny.en worker, RMS visualizer, self-echo guard, barge-in, and Push-to-Talk
