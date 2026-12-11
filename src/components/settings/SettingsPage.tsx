@@ -41,6 +41,7 @@ import {
   warmupNeuralVoiceWorker,
 } from '@/features/voice/neuralWorkerClient';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
+import { applyUiScale, getStoredUiScale, UI_SCALE_OPTIONS } from '@/features/backend/uiScale';
 import type {
   AppPreferencesRecord,
   GitAccountRecord,
@@ -262,8 +263,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [keybindingSearch, setKeybindingSearch] = useState('');
   const [rebindingId, setRebindingId] = useState<string | null>(null);
 
-  // Appearance font edit state
+  // Appearance font edit & UI scale state
   const [editingFontSize, setEditingFontSize] = useState(false);
+  const [uiScale, setUiScale] = useState<number>(() => getStoredUiScale());
+
+  useEffect(() => {
+    const onScaleChanged = (ev: Event) => {
+      const next = (ev as CustomEvent<number>).detail;
+      if (typeof next === 'number' && Number.isFinite(next)) {
+        setUiScale(next);
+      }
+    };
+    window.addEventListener('bankai-ui-scale', onScaleChanged);
+    return () => window.removeEventListener('bankai-ui-scale', onScaleChanged);
+  }, []);
 
   // Privacy & Data modals state
   const [privacyModal, setPrivacyModal] = useState<'telemetry' | 'cloud' | 'local' | null>(null);
@@ -871,7 +884,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div className="flex h-screen w-screen bg-app-bg text-text-primary overflow-hidden select-none">
       {/* Left Navigation Sidebar */}
-      <aside className="w-64 bg-app-sidebar border-r border-app-border flex flex-col justify-between p-4 shrink-0">
+      <aside className="w-52 sm:w-64 bg-app-sidebar border-r border-app-border flex flex-col justify-between p-4 shrink-0 overflow-y-auto">
         <div>
           <button
             type="button"
@@ -1485,6 +1498,31 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     >
                       Change
                     </button>
+                  </div>
+
+                  <div className="p-5 rounded-xl bg-app-surface border border-app-border flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-text-primary">Interface scale</h3>
+                      <p className="text-xs text-text-muted mt-1">
+                        {Math.round(uiScale * 100)}% · Overall UI zoom across windows (Ctrl+= / Ctrl+- / Ctrl+0)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {UI_SCALE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setUiScale(applyUiScale(opt))}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
+                            Math.abs(uiScale - opt) < 0.01
+                              ? 'bg-[#4b7beb] border-[#4b7beb] text-white'
+                              : 'bg-app-editor border-app-border text-text-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          {Math.round(opt * 100)}%
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div>
