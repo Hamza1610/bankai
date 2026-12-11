@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "bankai",
-  "version": "0.1.0",
-  "identifier": "com.bankai.app",
+  "version": "1.0.0",
+  "identifier": "com.bankai.ide",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
