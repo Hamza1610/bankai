@@ -171,7 +171,10 @@ pub async fn proxy_http_request_impl(
     }
 
     if !has_user_agent {
-        header_map.insert(USER_AGENT, HeaderValue::from_static("Bankai/0.1.0"));
+        header_map.insert(
+            USER_AGENT,
+            HeaderValue::from_static(concat!("Bankai/", env!("CARGO_PKG_VERSION"))),
+        );
     }
 
     let mut builder = client.request(method, url).headers(header_map);
@@ -320,7 +323,10 @@ pub async fn proxy_http_stream_impl(
         }
     }
     if !has_user_agent {
-        header_map.insert(USER_AGENT, HeaderValue::from_static("Bankai/0.1.0"));
+        header_map.insert(
+            USER_AGENT,
+            HeaderValue::from_static(concat!("Bankai/", env!("CARGO_PKG_VERSION"))),
+        );
     }
 
     let mut builder = client.request(method, url).headers(header_map);
