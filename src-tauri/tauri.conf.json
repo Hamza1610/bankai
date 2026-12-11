@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "Bankai — Open Source Contribution Environment",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 1024,
-        "minHeight": 700
+        "width": 1200,
+        "height": 740,
+        "minWidth": 800,
+        "minHeight": 540
       }
     ],
     "security": {
