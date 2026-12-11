@@ -18,7 +18,8 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
   retryLabel = 'Try authorization again',
 }) => {
   return (
-    <div className="min-h-screen w-full bg-app-bg text-text-primary flex flex-col justify-between px-8 sm:px-12 md:px-20 lg:px-28 py-8 md:py-10 select-none">
+    <div className="h-screen w-full overflow-y-auto overflow-x-hidden bg-app-bg text-text-primary px-6 sm:px-10 md:px-14 lg:px-20 py-5 md:py-7 select-none">
+      <div className="min-h-full w-full flex flex-col justify-between">
       {/* Top Header */}
       <div className="w-full flex items-center justify-between pb-6">
         <div className="flex items-center gap-3">
@@ -87,6 +88,7 @@ export const ConnectionFailedCard: React.FC<ConnectionFailedCardProps> = ({
       {/* Bottom Subtitle Caption */}
       <div className="w-full text-center text-xs text-text-muted pt-6">
         You can always connect or change accounts later in Settings.
+      </div>
       </div>
     </div>
   );
