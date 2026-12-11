@@ -10,7 +10,10 @@ import type {
   ChatMessageRecord,
   ChatSessionRecord,
   ContributionProfileRecord,
+  ContributorProgression,
   DirectoryListing,
+  DiscoveredTestSuite,
+  ExecutedTestRunResult,
   FileTreeNode,
   GitAccountRecord,
   GitEnvironmentInfo,
@@ -23,14 +26,18 @@ import type {
   IndexSummary,
   LlmProviderRecord,
   LocalDataStatsRecord,
+  McpServerRecord,
+  McpToolInfo,
   NativeMicChunkEvent,
   NativeMicSampleResult,
   OpenTabRecord,
   PartnerMode,
+  PolicyValidationResult,
   ProjectRecord,
   PtySpawnInfo,
   SearchMatch,
   SymbolEdgeRecord,
+  TestRunRecord,
   VoicePackProgressEvent,
   VoicePackStatus,
   WorkspaceLayoutRecord,
@@ -64,6 +71,26 @@ export async function pickLocalDirectory(
     return selected;
   }
   return null;
+}
+
+export async function pickReferenceFile(
+  title: string = 'Attach Reference File',
+  defaultPath?: string
+): Promise<{ path: string; name: string; content: string } | null> {
+  ensureTauri();
+  const resolvedDefault = defaultPath || (await invoke<string>('get_home_dir'));
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title,
+    defaultPath: resolvedDefault,
+  });
+  if (typeof selected !== 'string' || !selected) {
+    return null;
+  }
+  const content = await invoke<string>('read_external_file_preview', { filePath: selected });
+  const name = selected.split(/[\\/]/).pop() || selected;
+  return { path: selected, name, content };
 }
 
 export const backendApi = {
@@ -138,6 +165,39 @@ export const backendApi = {
     return invoke('get_contribution_profile', { projectId });
   },
 
+  updateContributionProfile(input: {
+    projectId: string;
+    policyTier: 'strict' | 'standard' | 'permissive';
+    allowAiCommitText: boolean;
+    allowAiPrText: boolean;
+    sourcePath?: string | null;
+    rulesJson: string;
+  }): Promise<ContributionProfileRecord> {
+    ensureTauri();
+    return invoke('update_contribution_profile', {
+      projectId: input.projectId,
+      policyTier: input.policyTier,
+      allowAiCommitText: input.allowAiCommitText,
+      allowAiPrText: input.allowAiPrText,
+      sourcePath: input.sourcePath ?? null,
+      rulesJson: input.rulesJson,
+    });
+  },
+
+  validatePolicyText(
+    projectId: string,
+    text: string,
+    target: 'commit' | 'pr' = 'commit'
+  ): Promise<PolicyValidationResult> {
+    ensureTauri();
+    return invoke('validate_policy_text', { projectId, text, target });
+  },
+
+  getContributorProgression(): Promise<ContributorProgression> {
+    ensureTauri();
+    return invoke('get_contributor_progression');
+  },
+
   readProjectTree(localPath: string, maxDepth: number = 5): Promise<FileTreeNode[]> {
     ensureTauri();
     return invoke('read_project_tree', { localPath, maxDepth });
@@ -151,6 +211,11 @@ export const backendApi = {
   writeWorkspaceFile(projectRoot: string, relativePath: string, content: string): Promise<void> {
     ensureTauri();
     return invoke('write_workspace_file', { projectRoot, relativePath, content });
+  },
+
+  readExternalFilePreview(filePath: string): Promise<string> {
+    ensureTauri();
+    return invoke('read_external_file_preview', { filePath });
   },
 
   searchWorkspaceText(
@@ -170,6 +235,36 @@ export const backendApi = {
   gitFileDiff(projectRoot: string, relativePath: string): Promise<string> {
     ensureTauri();
     return invoke('git_file_diff', { projectRoot, relativePath });
+  },
+
+  gitStageFiles(projectRoot: string, relativePaths: string[]): Promise<void> {
+    ensureTauri();
+    return invoke('git_stage_files', { projectRoot, relativePaths });
+  },
+
+  gitUnstageFiles(projectRoot: string, relativePaths: string[]): Promise<void> {
+    ensureTauri();
+    return invoke('git_unstage_files', { projectRoot, relativePaths });
+  },
+
+  gitStagedDiff(projectRoot: string): Promise<string> {
+    ensureTauri();
+    return invoke('git_staged_diff', { projectRoot });
+  },
+
+  gitCommitReviewed(
+    projectId: string,
+    projectRoot: string,
+    message: string,
+    humanAttested: boolean
+  ): Promise<string> {
+    ensureTauri();
+    return invoke('git_commit_reviewed', {
+      projectId,
+      projectRoot,
+      message,
+      humanAttested,
+    });
   },
 
   indexProject(projectId: string, projectRoot: string): Promise<IndexSummary> {
@@ -278,6 +373,52 @@ export const backendApi = {
   listChatMessages(sessionId: string): Promise<ChatMessageRecord[]> {
     ensureTauri();
     return invoke('list_chat_messages', { sessionId });
+  },
+
+  recordTestRun(input: {
+    projectId: string;
+    suiteName: string;
+    command: string;
+    status: 'running' | 'passed' | 'failed' | 'error';
+    passedCount: number;
+    failedCount: number;
+    durationMs?: number | null;
+  }): Promise<TestRunRecord> {
+    ensureTauri();
+    return invoke('record_test_run', {
+      projectId: input.projectId,
+      suiteName: input.suiteName,
+      command: input.command,
+      status: input.status,
+      passedCount: input.passedCount,
+      failedCount: input.failedCount,
+      durationMs: input.durationMs ?? null,
+    });
+  },
+
+  listTestRuns(projectId: string): Promise<TestRunRecord[]> {
+    ensureTauri();
+    return invoke('list_test_runs', { projectId });
+  },
+
+  discoverTestSuites(projectRoot: string): Promise<DiscoveredTestSuite[]> {
+    ensureTauri();
+    return invoke('discover_test_suites', { projectRoot });
+  },
+
+  runProjectTestSuite(
+    projectId: string,
+    projectRoot: string,
+    suiteName: string,
+    command: string
+  ): Promise<ExecutedTestRunResult> {
+    ensureTauri();
+    return invoke('run_project_test_suite', {
+      projectId,
+      projectRoot,
+      suiteName,
+      command,
+    });
   },
 
   ptySpawn(cwd: string, cols: number, rows: number): Promise<PtySpawnInfo> {
@@ -461,5 +602,44 @@ export const backendApi = {
   logVoiceDebug(message: string): Promise<void> {
     if (!isTauriRuntime()) return Promise.resolve();
     return invoke('log_voice_debug', { message });
+  },
+
+  saveMcpServer(
+    name: string,
+    transport: 'stdio' | 'http',
+    commandOrUrl: string,
+    argsJson: string = '[]'
+  ): Promise<McpServerRecord> {
+    ensureTauri();
+    return invoke('save_mcp_server', { name, transport, commandOrUrl, argsJson });
+  },
+
+  listMcpServers(): Promise<McpServerRecord[]> {
+    ensureTauri();
+    return invoke('list_mcp_servers');
+  },
+
+  toggleMcpServer(id: string, enabled: boolean): Promise<void> {
+    ensureTauri();
+    return invoke('toggle_mcp_server', { id, enabled });
+  },
+
+  deleteMcpServer(id: string): Promise<void> {
+    ensureTauri();
+    return invoke('delete_mcp_server', { id });
+  },
+
+  listMcpTools(serverId: string): Promise<McpToolInfo[]> {
+    ensureTauri();
+    return invoke('list_mcp_tools', { serverId });
+  },
+
+  callMcpTool(
+    serverName: string,
+    toolName: string,
+    argumentsJson: string = '{}'
+  ): Promise<string> {
+    ensureTauri();
+    return invoke('call_mcp_tool', { serverName, toolName, argumentsJson });
   },
 };
