@@ -360,4 +360,137 @@ describe('AI Orchestrator (Action Parser & Policy Prompt Grounding)', () => {
     inbox.markAcknowledged([job.id]);
     expect(inbox.getPendingResults()).toHaveLength(0);
   });
+
+  it('blocks tools listed in contribution profile blockedTools via Policy Firewall', async () => {
+    const blockedCtx: ToolRuntimeContext = {
+      projectId: 'p1',
+      projectRoot: '/tmp/repo',
+      profile: {
+        id: 'prof-locked',
+        projectId: 'p1',
+        policyTier: 'strict',
+        allowAiCommitText: false,
+        allowAiPrText: false,
+        sourcePath: 'CONTRIBUTING.md',
+        rulesJson: JSON.stringify({ blockedTools: ['search_code'] }),
+        updatedAt: Date.now(),
+      },
+      knownFiles: ['src/validation.cpp'],
+      openTabs: [],
+      searchWorkspaceText: vi.fn(async () => []),
+      queryIndexedSymbols: vi.fn(async () => []),
+      getSymbolReferences: vi.fn(async () => []),
+      gitFileDiff: vi.fn(async () => ''),
+    };
+
+    const res = await executeCoordinatorTool(
+      { tool: 'search_code', args: { query: 'fee' } },
+      blockedCtx
+    );
+    expect(res.ok).toBe(false);
+    expect(res.summary).toContain('blocked by policy');
+    expect(blockedCtx.searchWorkspaceText).not.toHaveBeenCalled();
+  });
+
+  it('gates external MCP tool calls behind Phase 6 Policy Firewall and executes cleanly when permitted', async () => {
+    const mcpSpy = vi.fn(async () => 'Issue #42: Validate mempool limits');
+
+    // Under strict tier, external MCP tools are blocked automatically
+    const strictRes = await executeCoordinatorTool(
+      {
+        tool: 'mcp_call',
+        args: { server: 'github', name: 'lookup_issue', arguments: { number: 42 } },
+      },
+      {
+        projectId: 'p1',
+        projectRoot: '/tmp/repo',
+        profile: {
+          id: 'prof-strict',
+          projectId: 'p1',
+          policyTier: 'strict',
+          allowAiCommitText: false,
+          allowAiPrText: false,
+          sourcePath: 'CONTRIBUTING.md',
+          rulesJson: '{}',
+          updatedAt: Date.now(),
+        },
+        knownFiles: [],
+        openTabs: [],
+        queryIndexedSymbols: vi.fn(async () => []),
+        getSymbolReferences: vi.fn(async () => []),
+        gitFileDiff: vi.fn(async () => ''),
+        callMcpTool: mcpSpy,
+      }
+    );
+    expect(strictRes.ok).toBe(false);
+    expect(strictRes.output).toContain('blocked under strict contribution policy');
+    expect(mcpSpy).not.toHaveBeenCalled();
+
+    // Under standard tier, permitted MCP calls execute and include tool schema in prompt
+    const standardRes = await executeCoordinatorTool(
+      {
+        tool: 'mcp_call',
+        args: { server: 'github', name: 'lookup_issue', arguments: { number: 42 } },
+      },
+      {
+        projectId: 'p1',
+        projectRoot: '/tmp/repo',
+        profile: {
+          id: 'prof-std',
+          projectId: 'p1',
+          policyTier: 'standard',
+          allowAiCommitText: false,
+          allowAiPrText: false,
+          sourcePath: null,
+          rulesJson: '{}',
+          updatedAt: Date.now(),
+        },
+        knownFiles: [],
+        openTabs: [],
+        queryIndexedSymbols: vi.fn(async () => []),
+        getSymbolReferences: vi.fn(async () => []),
+        gitFileDiff: vi.fn(async () => ''),
+        callMcpTool: mcpSpy,
+      }
+    );
+    expect(standardRes.ok).toBe(true);
+    expect(standardRes.output).toContain('Issue #42');
+    expect(mcpSpy).toHaveBeenCalledWith('github', 'lookup_issue', '{"number":42}');
+
+    const msgs = buildGroundedPartnerMessages({
+      project: {
+        id: 'p1',
+        name: 'bitcoin/bitcoin',
+        localPath: '/tmp/bitcoin',
+        remoteUrl: '',
+        provider: 'github',
+        isGitRepo: true,
+        activeBranch: 'master',
+        status: 'ready',
+        isActive: true,
+        astSymbolCount: 1,
+        lastOpenedAt: 0,
+        createdAt: 0,
+      },
+      profile: null,
+      mode: 'peer',
+      userPrompt: 'Check issue 42',
+      history: [],
+      activeFile: null,
+      attachedContexts: [],
+      relevantSymbols: [],
+      symbolCallers: [],
+      mcpTools: [
+        {
+          serverId: 'mcp-1',
+          serverName: 'github',
+          name: 'lookup_issue',
+          description: 'Fetches issue metadata',
+          inputSchemaJson: '{}',
+        },
+      ],
+    });
+    expect(msgs[0].content).toContain('EXTERNAL MCP BRIDGE TOOLS');
+    expect(msgs[0].content).toContain('server="github" name="lookup_issue"');
+  });
 });
