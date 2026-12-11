@@ -64,6 +64,7 @@ export interface SearchMatch {
 export interface GitStatusEntry {
   status: string;
   relativePath: string;
+  staged?: boolean;
 }
 
 export interface IndexSummary {
@@ -104,6 +105,9 @@ export interface WorkspaceLayoutRecord {
   bottomPanelOpen: boolean;
   activeBottomTab: string;
   activeChatSessionId: string | null;
+  sidebarWidthPx?: number | null;
+  aiPanelWidthPx?: number | null;
+  bottomPanelHeightPx?: number | null;
   updatedAt: number;
 }
 
@@ -287,4 +291,79 @@ export interface NativeMicSampleResult {
   peakRms: number;
   byteCount: number;
   wavBytes: number[];
+}
+
+export interface PolicyValidationIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface PolicyValidationResult {
+  allowed: boolean;
+  issues: PolicyValidationIssue[];
+  policyTier: string;
+}
+
+export interface ContributorProgression {
+  level: string;
+  score: number;
+  projectCount: number;
+  chatTurns: number;
+  testsPassed: number;
+  commitsReviewed: number;
+  nextLevel: string | null;
+  nextThreshold: number | null;
+}
+
+export interface TestRunRecord {
+  id: string;
+  projectId: string;
+  suiteName: string;
+  command: string;
+  status: 'running' | 'passed' | 'failed' | 'error';
+  passedCount: number;
+  failedCount: number;
+  durationMs: number | null;
+  createdAt: number;
+}
+
+export interface ParsedTestCase {
+  name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail: string | null;
+}
+
+export interface ExecutedTestRunResult {
+  testRun: TestRunRecord;
+  command: string;
+  exitCode: number;
+  rawOutput: string;
+  cases: ParsedTestCase[];
+}
+
+export interface DiscoveredTestSuite {
+  id: string;
+  label: string;
+  command: string;
+  framework: string;
+  cases: string[];
+}
+
+export interface McpServerRecord {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http';
+  commandOrUrl: string;
+  argsJson: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface McpToolInfo {
+  serverId: string;
+  serverName: string;
+  name: string;
+  description: string;
+  inputSchemaJson: string;
 }
