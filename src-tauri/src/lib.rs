@@ -1,8 +1,11 @@
 pub mod db;
 pub mod http_proxy;
 pub mod indexer;
+pub mod mcp;
+pub mod policy;
 pub mod projects;
 pub mod pty;
+pub mod testing;
 pub mod vault;
 pub mod voice_audio;
 pub mod voice_models;
@@ -10,18 +13,28 @@ pub mod voice_models;
 use db::{
     ActivityRecord, AppPreferencesRecord, ChatContextItem, ChatMessageRecord, ChatSessionRecord,
     ContributionProfileRecord, Database, GitAccountRecord, IndexedSymbolRecord, LlmProviderRecord,
-    LocalDataStatsRecord, OpenTabRecord, ProjectRecord, SymbolEdgeRecord, TestRunRecord,
-    WorkspaceLayoutRecord,
+    LocalDataStatsRecord, McpServerRecord, OpenTabRecord, ProjectRecord, SymbolEdgeRecord,
+    TestRunRecord, WorkspaceLayoutRecord,
+};
+use mcp::{mcp_call_tool_impl, mcp_list_tools_impl, McpToolInfo};
+use testing::{
+    discover_test_suites_impl, run_project_test_suite_impl, DiscoveredTestSuite,
+    ExecutedTestRunResult,
+};
+use policy::{
+    compute_contributor_progression, validate_authorship_text_impl, ContributorProgression,
+    PolicyValidationResult,
 };
 use indexer::{
     get_symbol_references_impl, index_project_impl, query_indexed_symbols_impl, IndexSummary,
 };
 use projects::{
-    clone_repository_impl, detect_git_environment_impl, get_home_dir_impl, git_file_diff_impl,
+    clone_repository_impl, detect_git_environment_impl, get_home_dir_impl, git_commit_reviewed_impl,
+    git_file_diff_impl, git_stage_files_impl, git_staged_diff_impl, git_unstage_files_impl,
     git_workspace_status_impl, list_filesystem_directory_impl, open_local_project_impl,
-    read_project_tree_impl, read_workspace_file_impl, search_workspace_text_impl,
-    write_workspace_file_impl, DirectoryListing, FileTreeNode, GitEnvironmentInfo, GitStatusEntry,
-    SearchMatch,
+    read_external_file_preview_impl, read_project_tree_impl, read_workspace_file_impl,
+    search_workspace_text_impl, write_workspace_file_impl, DirectoryListing, FileTreeNode,
+    GitEnvironmentInfo, GitStatusEntry, SearchMatch,
 };
 use pty::{PtyManager, PtySpawnInfo};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -125,6 +138,53 @@ fn get_contribution_profile(
 }
 
 #[tauri::command]
+fn update_contribution_profile(
+    db: State<'_, Database>,
+    project_id: String,
+    policy_tier: String,
+    allow_ai_commit_text: bool,
+    allow_ai_pr_text: bool,
+    source_path: Option<String>,
+    rules_json: String,
+) -> Result<ContributionProfileRecord, String> {
+    db.upsert_contribution_profile(
+        &project_id,
+        &policy_tier,
+        allow_ai_commit_text,
+        allow_ai_pr_text,
+        source_path.as_deref(),
+        &rules_json,
+    )
+}
+
+#[tauri::command]
+fn validate_policy_text(
+    db: State<'_, Database>,
+    project_id: String,
+    text: String,
+    target: Option<String>,
+) -> Result<PolicyValidationResult, String> {
+    let profile = db.get_contribution_profile(&project_id)?;
+    Ok(validate_authorship_text_impl(
+        &text,
+        profile.as_ref(),
+        target.as_deref().unwrap_or("commit"),
+    ))
+}
+
+#[tauri::command]
+fn get_contributor_progression(db: State<'_, Database>) -> Result<ContributorProgression, String> {
+    let (project_count, chat_turns, tests_passed, commits_reviewed) =
+        db.get_contributor_signal_counts()?;
+    Ok(compute_contributor_progression(
+        project_count,
+        chat_turns,
+        tests_passed,
+        commits_reviewed,
+    ))
+}
+
+#[tauri::command]
 fn save_git_account(
     db: State<'_, Database>,
     account: GitAccountRecord,
@@ -177,6 +237,11 @@ fn write_workspace_file(
 }
 
 #[tauri::command]
+fn read_external_file_preview(file_path: String) -> Result<String, String> {
+    read_external_file_preview_impl(&file_path)
+}
+
+#[tauri::command]
 async fn search_workspace_text(
     project_root: String,
     query: String,
@@ -201,6 +266,48 @@ async fn git_file_diff(project_root: String, relative_path: String) -> Result<St
     tauri::async_runtime::spawn_blocking(move || git_file_diff_impl(&project_root, &relative_path))
         .await
         .map_err(|e| format!("Task join error reading git diff: {e}"))?
+}
+
+#[tauri::command]
+async fn git_stage_files(project_root: String, relative_paths: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || git_stage_files_impl(&project_root, &relative_paths))
+        .await
+        .map_err(|e| format!("Task join error staging files: {e}"))?
+}
+
+#[tauri::command]
+async fn git_unstage_files(
+    project_root: String,
+    relative_paths: Vec<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_unstage_files_impl(&project_root, &relative_paths)
+    })
+    .await
+    .map_err(|e| format!("Task join error unstaging files: {e}"))?
+}
+
+#[tauri::command]
+async fn git_staged_diff(project_root: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_staged_diff_impl(&project_root))
+        .await
+        .map_err(|e| format!("Task join error reading staged diff: {e}"))?
+}
+
+#[tauri::command]
+async fn git_commit_reviewed(
+    db: State<'_, Database>,
+    project_id: String,
+    project_root: String,
+    message: String,
+    human_attested: bool,
+) -> Result<String, String> {
+    let db_clone = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        git_commit_reviewed_impl(&db_clone, &project_id, &project_root, &message, human_attested)
+    })
+    .await
+    .map_err(|e| format!("Task join error creating reviewed commit: {e}"))?
 }
 
 #[tauri::command]
@@ -369,6 +476,29 @@ fn record_test_run(
 #[tauri::command]
 fn list_test_runs(db: State<'_, Database>, project_id: String) -> Result<Vec<TestRunRecord>, String> {
     db.list_test_runs(&project_id)
+}
+
+#[tauri::command]
+async fn discover_test_suites(project_root: String) -> Result<Vec<DiscoveredTestSuite>, String> {
+    tauri::async_runtime::spawn_blocking(move || discover_test_suites_impl(&project_root))
+        .await
+        .map_err(|e| format!("Task join error discovering test suites: {e}"))
+}
+
+#[tauri::command]
+async fn run_project_test_suite(
+    db: State<'_, Database>,
+    project_id: String,
+    project_root: String,
+    suite_name: String,
+    command: String,
+) -> Result<ExecutedTestRunResult, String> {
+    let db_clone = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_project_test_suite_impl(&db_clone, &project_id, &project_root, &suite_name, &command)
+    })
+    .await
+    .map_err(|e| format!("Task join error running test suite: {e}"))?
 }
 
 #[tauri::command]
@@ -609,6 +739,64 @@ fn log_voice_debug(message: String) {
     eprintln!("[bankai-voice] {message}");
 }
 
+#[tauri::command]
+fn save_mcp_server(
+    db: State<'_, Database>,
+    name: String,
+    transport: String,
+    command_or_url: String,
+    args_json: String,
+) -> Result<McpServerRecord, String> {
+    db.save_mcp_server(&name, &transport, &command_or_url, &args_json)
+}
+
+#[tauri::command]
+fn list_mcp_servers(db: State<'_, Database>) -> Result<Vec<McpServerRecord>, String> {
+    db.list_mcp_servers()
+}
+
+#[tauri::command]
+fn toggle_mcp_server(
+    db: State<'_, Database>,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    db.toggle_mcp_server(&id, enabled)
+}
+
+#[tauri::command]
+fn delete_mcp_server(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_mcp_server(&id)
+}
+
+#[tauri::command]
+async fn list_mcp_tools(
+    db: State<'_, Database>,
+    server_id: String,
+) -> Result<Vec<McpToolInfo>, String> {
+    let servers = db.list_mcp_servers()?;
+    let target = servers
+        .into_iter()
+        .find(|s| s.id == server_id)
+        .ok_or_else(|| format!("MCP server not found: {server_id}"))?;
+    mcp_list_tools_impl(&target).await
+}
+
+#[tauri::command]
+async fn call_mcp_tool(
+    db: State<'_, Database>,
+    server_name: String,
+    tool_name: String,
+    arguments_json: String,
+) -> Result<String, String> {
+    let servers = db.list_mcp_servers()?;
+    let target = servers
+        .into_iter()
+        .find(|s| s.name == server_name)
+        .ok_or_else(|| format!("MCP server not found: {server_name}"))?;
+    mcp_call_tool_impl(&target, &tool_name, &arguments_json).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -674,6 +862,9 @@ pub fn run() {
             list_recent_activities,
             record_activity,
             get_contribution_profile,
+            update_contribution_profile,
+            validate_policy_text,
+            get_contributor_progression,
             save_git_account,
             list_git_accounts,
             save_llm_provider,
@@ -681,9 +872,14 @@ pub fn run() {
             read_project_tree,
             read_workspace_file,
             write_workspace_file,
+            read_external_file_preview,
             search_workspace_text,
             git_workspace_status,
             git_file_diff,
+            git_stage_files,
+            git_unstage_files,
+            git_staged_diff,
+            git_commit_reviewed,
             index_project,
             query_indexed_symbols,
             get_symbol_references,
@@ -698,6 +894,8 @@ pub fn run() {
             list_chat_messages,
             record_test_run,
             list_test_runs,
+            discover_test_suites,
+            run_project_test_suite,
             pty_spawn,
             pty_write,
             pty_resize,
@@ -724,6 +922,12 @@ pub fn run() {
             play_native_wav_bytes,
             synthesize_piper_speech,
             log_voice_debug,
+            save_mcp_server,
+            list_mcp_servers,
+            toggle_mcp_server,
+            delete_mcp_server,
+            list_mcp_tools,
+            call_mcp_tool,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
