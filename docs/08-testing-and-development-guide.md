@@ -29,22 +29,17 @@ Covers SQLite migrations and foreign-key cascades (`db.rs`), AES-256-GCM encrypt
 
 ---
 
-## Roadmap Status Summary
+## Implemented Architecture Summary
 
-### Implemented Capabilities
+All core roadmap subsystems are implemented across the Rust backend and React frontend:
 
-- 4-step Onboarding Wizard (`WelcomeWizard`), GitHub / GitLab / Forgejo auth + `http_proxy.rs`, and SQLite Project Launcher (`ProjectLauncher`)
-- Tauri 2 + React 18 multi-pane IDE Workspace (`CodeEditor`, `#4066b3` synchronized highlights, Quick Open, Source Control diff preview, collapsible/full-range splitters)
+- 4-step Onboarding Wizard (`WelcomeWizard`), GitHub / GitLab / Forgejo auth + `http_proxy.rs`, and SQLite Project Launcher (`ProjectLauncher` with project-grouped activity summaries)
+- Tauri 2 + React 18 multi-pane IDE Workspace (`CodeEditor`, `#4066b3` synchronized highlights, Quick Open, collapsible/full-range splitters with SQLite pixel dimension persistence via `004_layout_dimensions.sql`)
 - Multi-language symbol & call-graph indexer (`indexer.rs`) and `portable-pty` embedded terminals (`TerminalPanel` + editor terminal tabs)
 - Encrypted Secrets Vault (`bankai.vault`) & 5 live LLM providers (`Anthropic`, `OpenAI`, `Gemini`, `Ollama`, `Custom`)
 - Bounded 4-hop AI Coordinator tool loop (`toolRegistry.ts`), asynchronous background `SubagentJobInbox`, Stop cancellation, and Collapsible Background Agents tray
-- Continuous Voice Partner + Push-to-Talk + Native **Piper TTS** & **Whisper tiny.en** voice pack manager (`voice_models.rs`, `voice_audio.rs`)
+- Continuous Voice Partner + Push-to-Talk + Native **Piper TTS** & **Whisper tiny.en** voice pack manager (`voice_models.rs`, `voice_audio.rs` with cross-OS fallback guards)
 - Complete 6-tab Settings panel (LLM Providers, Accounts, Voice Partner, Appearance, Keybindings, Privacy & Data)
-
-### Planned Next Capabilities
-
-- **Policy Rule Validator & Tool Firewall**: Dedicated Rust/TypeScript rule checker screening commit messages and gating Coordinator/subagent/external tool permissions per `contribution_profiles` tier, plus an interactive Policy Editor modal and dynamic contributor progression signals.
-- **Policy-Enforced Commit Review Modal**: Guided staging, AI-authorship compliance screening, and human-authored commit confirmation.
-- **Structured Test Runner & Results Modal**: Test case tree inside the Testing sidebar, structured pass/fail output parser, and `test_runs` summary modal.
-- **SQLite Workspace Layout Sync & Release Build**: Persisting pixel panel dimensions alongside panel toggles in SQLite and desktop bundler packaging verification.
-- **External MCP & Plugin Bridge**: Sandbox-gated `stdio`/HTTP MCP integration behind the permission firewall.
+- Policy Rule Validator & Tool Firewall (`policy.rs`, `policyEngine.ts`), interactive `PolicyEditorModal`, dynamic soft contributor leveling in `StatusBar`, and **Policy-Enforced Commit Review Modal** (`CommitReviewModal.tsx` + `projects.rs`)
+- Integrated **Testing Sidebar Suite Runner** & parsed **Test Results Modal** (`testing.rs`, `TestResultsModal.tsx`) backed by SQLite `test_runs`
+- **External MCP Host Bridge** (`mcp.rs`, `005_mcp_servers.sql`, Extensions sidebar manager) gated behind the Policy Firewall
