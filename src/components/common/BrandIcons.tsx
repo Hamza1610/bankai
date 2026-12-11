@@ -1,20 +1,12 @@
 import React from 'react';
 
-export const BankaiLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-5 text-[#598cf2]' }) => (
-  <svg
-    className={className}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M16 3h5v5" />
-    <path d="M8 21H3v-5" />
-    <path d="M21 3l-7 7" />
-    <path d="M3 21l7-7" />
-  </svg>
+export const BankaiLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <img
+    src="/bankai-icon.png"
+    alt=""
+    aria-hidden="true"
+    className={`rounded-[22%] object-contain shrink-0 select-none ${className}`}
+  />
 );
 
 // Backward-compatible alias
