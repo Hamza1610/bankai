@@ -3,6 +3,7 @@ import type {
   ChatContextItem,
   ContributionProfileRecord,
   IndexedSymbolRecord,
+  McpToolInfo,
   PartnerMode,
   ProjectRecord,
   SymbolEdgeRecord,
@@ -27,6 +28,7 @@ export interface GroundedPromptInput {
   relevantSymbols: IndexedSymbolRecord[];
   symbolCallers: SymbolEdgeRecord[];
   subagentInboxResults?: SubagentInboxContextItem[];
+  mcpTools?: McpToolInfo[];
 }
 
 function getPersonaInstructions(mode: PartnerMode): string {
@@ -76,6 +78,17 @@ export function buildGroundedPartnerMessages(input: GroundedPromptInput): LlmCha
     '<bankai_tool>{"tool":"dispatch_subagent","args":{"role":"explorer","task":"scoped read-only check","targetPath":"relative/path.ext"}}</bankai_tool>',
     'Only cite file paths and line numbers present in the supplied codebase context or tool outputs.',
   ];
+
+  if (input.mcpTools && input.mcpTools.length > 0) {
+    const mcpLines = input.mcpTools.slice(0, 15).map(
+      (t) => `- server="${t.serverName}" name="${t.name}": ${t.description || 'External MCP tool'}`
+    );
+    actionSchema.push(
+      'EXTERNAL MCP BRIDGE TOOLS (subject to Policy Firewall):',
+      '<bankai_tool>{"tool":"mcp_call","args":{"server":"serverName","name":"toolName","arguments":{}}}</bankai_tool>',
+      ...mcpLines
+    );
+  }
 
   const contextSections: string[] = [
     `Repository: ${input.project.name} (branch: ${input.project.activeBranch || 'local'})`,
