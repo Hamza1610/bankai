@@ -6,6 +6,7 @@ import { StatusBar } from '@/components/common/StatusBar';
 import { SplitHandle } from '@/components/common/SplitHandle';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
 import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
+import { clampWorkspaceDimensions } from '@/features/backend/uiScale';
 import type {
   AppPreferencesRecord,
   ContributionProfileRecord,
@@ -318,33 +319,38 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const workspaceRowRef = useRef<HTMLDivElement>(null);
   const centerColRef = useRef<HTMLDivElement>(null);
 
-  const [sidebarWidthPx, setSidebarWidthPx] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('bankai.layout.sidebarWidthPx');
-      const parsed = saved ? Number(saved) : NaN;
-      return Number.isFinite(parsed) && parsed >= 120 ? parsed : 256;
-    } catch {
-      return 256;
-    }
-  });
-  const [aiPanelWidthPx, setAiPanelWidthPx] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('bankai.layout.aiPanelWidthPx');
-      const parsed = saved ? Number(saved) : NaN;
-      return Number.isFinite(parsed) && parsed >= 150 ? parsed : 360;
-    } catch {
-      return 360;
-    }
-  });
-  const [bottomPanelHeightPx, setBottomPanelHeightPx] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('bankai.layout.bottomPanelHeightPx');
-      const parsed = saved ? Number(saved) : NaN;
-      return Number.isFinite(parsed) && parsed >= 80 ? parsed : 208;
-    } catch {
-      return 208;
-    }
-  });
+  const initialViewportClamped = useMemo(() => {
+    const readNum = (key: string, fallback: number, min: number) => {
+      try {
+        const saved = localStorage.getItem(key);
+        const parsed = saved ? Number(saved) : NaN;
+        return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    const w = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+    const h = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
+    return clampWorkspaceDimensions(
+      {
+        sidebarWidthPx: readNum('bankai.layout.sidebarWidthPx', 256, 120),
+        aiPanelWidthPx: readNum('bankai.layout.aiPanelWidthPx', 360, 150),
+        bottomPanelHeightPx: readNum('bankai.layout.bottomPanelHeightPx', 208, 80),
+      },
+      w,
+      h
+    );
+  }, []);
+
+  const [sidebarWidthPx, setSidebarWidthPx] = useState<number>(
+    initialViewportClamped.sidebarWidthPx
+  );
+  const [aiPanelWidthPx, setAiPanelWidthPx] = useState<number>(
+    initialViewportClamped.aiPanelWidthPx
+  );
+  const [bottomPanelHeightPx, setBottomPanelHeightPx] = useState<number>(
+    initialViewportClamped.bottomPanelHeightPx
+  );
 
   const sidebarWidthRef = useRef(sidebarWidthPx);
   const aiPanelWidthRef = useRef(aiPanelWidthPx);
@@ -381,18 +387,30 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           if (saved.activeBottomTab) {
             setBottomTab(saved.activeBottomTab as BottomPanelTab);
           }
-          if (typeof saved.sidebarWidthPx === 'number' && saved.sidebarWidthPx >= 120) {
-            sidebarWidthRef.current = saved.sidebarWidthPx;
-            setSidebarWidthPx(saved.sidebarWidthPx);
-          }
-          if (typeof saved.aiPanelWidthPx === 'number' && saved.aiPanelWidthPx >= 150) {
-            aiPanelWidthRef.current = saved.aiPanelWidthPx;
-            setAiPanelWidthPx(saved.aiPanelWidthPx);
-          }
-          if (typeof saved.bottomPanelHeightPx === 'number' && saved.bottomPanelHeightPx >= 80) {
-            bottomHeightRef.current = saved.bottomPanelHeightPx;
-            setBottomPanelHeightPx(saved.bottomPanelHeightPx);
-          }
+          const nextDims = clampWorkspaceDimensions(
+            {
+              sidebarWidthPx:
+                typeof saved.sidebarWidthPx === 'number' && saved.sidebarWidthPx >= 120
+                  ? saved.sidebarWidthPx
+                  : sidebarWidthRef.current,
+              aiPanelWidthPx:
+                typeof saved.aiPanelWidthPx === 'number' && saved.aiPanelWidthPx >= 150
+                  ? saved.aiPanelWidthPx
+                  : aiPanelWidthRef.current,
+              bottomPanelHeightPx:
+                typeof saved.bottomPanelHeightPx === 'number' && saved.bottomPanelHeightPx >= 80
+                  ? saved.bottomPanelHeightPx
+                  : bottomHeightRef.current,
+            },
+            typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280,
+            typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720
+          );
+          sidebarWidthRef.current = nextDims.sidebarWidthPx;
+          setSidebarWidthPx(nextDims.sidebarWidthPx);
+          aiPanelWidthRef.current = nextDims.aiPanelWidthPx;
+          setAiPanelWidthPx(nextDims.aiPanelWidthPx);
+          bottomHeightRef.current = nextDims.bottomPanelHeightPx;
+          setBottomPanelHeightPx(nextDims.bottomPanelHeightPx);
         }
         layoutHydratedRef.current = true;
       })
@@ -403,6 +421,37 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       cancelled = true;
     };
   }, [project.id, service]);
+
+  useEffect(() => {
+    const handleViewportResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (w <= 0 || h <= 0) return;
+      const clamped = clampWorkspaceDimensions(
+        {
+          sidebarWidthPx: sidebarWidthRef.current,
+          aiPanelWidthPx: aiPanelWidthRef.current,
+          bottomPanelHeightPx: bottomHeightRef.current,
+        },
+        w,
+        h
+      );
+      if (clamped.sidebarWidthPx !== sidebarWidthRef.current) {
+        sidebarWidthRef.current = clamped.sidebarWidthPx;
+        setSidebarWidthPx(clamped.sidebarWidthPx);
+      }
+      if (clamped.aiPanelWidthPx !== aiPanelWidthRef.current) {
+        aiPanelWidthRef.current = clamped.aiPanelWidthPx;
+        setAiPanelWidthPx(clamped.aiPanelWidthPx);
+      }
+      if (clamped.bottomPanelHeightPx !== bottomHeightRef.current) {
+        bottomHeightRef.current = clamped.bottomPanelHeightPx;
+        setBottomPanelHeightPx(clamped.bottomPanelHeightPx);
+      }
+    };
+    window.addEventListener('resize', handleViewportResize);
+    return () => window.removeEventListener('resize', handleViewportResize);
+  }, []);
 
   useEffect(() => {
     if (!layoutHydratedRef.current || !service.saveWorkspaceLayout) return;
@@ -974,6 +1023,19 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         break;
       case 'zoom-out':
         setFontSizePx((s) => Math.max(11, s - 2));
+        break;
+      case 'ui-zoom-in':
+        void import('@/features/backend/uiScale').then((m) =>
+          m.applyUiScale(m.getStoredUiScale() + 0.1)
+        );
+        break;
+      case 'ui-zoom-out':
+        void import('@/features/backend/uiScale').then((m) =>
+          m.applyUiScale(m.getStoredUiScale() - 0.1)
+        );
+        break;
+      case 'ui-zoom-reset':
+        void import('@/features/backend/uiScale').then((m) => m.applyUiScale(1));
         break;
       case 'new-terminal':
         setBottomCollapsed(false);
