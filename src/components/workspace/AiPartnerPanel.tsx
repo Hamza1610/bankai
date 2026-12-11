@@ -1,20 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowUp,
   Bot,
   ChevronDown,
   Code2,
   FileCode2,
+  FolderOpen,
   GitCompare,
   Loader2,
   Mic,
   MicOff,
   MoreHorizontal,
   Plus,
+  SendHorizontal,
   Sparkles,
   Square,
-  Volume2,
   X,
 } from 'lucide-react';
 import type { VerifiedLlmConfig } from '@/components/setup/Step3AiProvider';
@@ -49,7 +49,7 @@ import {
 } from '@/features/voice/audioPipeline';
 import { createPiperTtsEngine } from '@/features/voice/piperTts';
 import { createWhisperSttEngine } from '@/features/voice/whisperStt';
-import { backendApi, isTauriRuntime } from '@/features/backend/tauriApi';
+import { backendApi, isTauriRuntime, pickReferenceFile } from '@/features/backend/tauriApi';
 import type {
   ChatContextItem,
   ChatMessageRecord,
@@ -58,6 +58,7 @@ import type {
   FileTreeNode,
   GitStatusEntry,
   IndexedSymbolRecord,
+  McpToolInfo,
   PartnerMode,
   ProjectRecord,
   SearchMatch,
@@ -96,6 +97,7 @@ export interface AiPartnerService {
   ) => Promise<SearchMatch[]>;
   gitWorkspaceStatus?: (projectRoot: string) => Promise<GitStatusEntry[]>;
   getGitDiff: (projectRoot: string, relativePath: string) => Promise<string>;
+  callMcpTool?: (serverName: string, toolName: string, argumentsJson: string) => Promise<string>;
 }
 
 export const defaultAiPartnerService: AiPartnerService = {
@@ -155,6 +157,10 @@ export const defaultAiPartnerService: AiPartnerService = {
     isTauriRuntime() ? backendApi.gitWorkspaceStatus(projectRoot) : Promise.resolve([]),
   getGitDiff: (projectRoot, relativePath) =>
     isTauriRuntime() ? backendApi.gitFileDiff(projectRoot, relativePath) : Promise.resolve(''),
+  callMcpTool: (serverName, toolName, argumentsJson) =>
+    isTauriRuntime()
+      ? backendApi.callMcpTool(serverName, toolName, argumentsJson)
+      : Promise.resolve('MCP bridge unavailable outside Tauri runtime.'),
 };
 
 function flattenFilePaths(nodes: FileTreeNode[]): string[] {
@@ -189,6 +195,7 @@ export interface AiPartnerPanelProps {
   openTabs: OpenEditorTab[];
   activeFile: OpenEditorTab | null;
   highlightRange: HighlightRange | null;
+  mcpTools?: McpToolInfo[];
   initialPartnerMode?: PartnerMode;
   audioPreferences?: AudioPreferencesInput;
   onUpdateAudioPreferences?: (patch: Partial<AudioPreferencesInput>) => void;
@@ -203,7 +210,7 @@ export interface AiPartnerPanelProps {
     seq: number;
   } | null;
   onOpenAndHighlight: (relativePath: string, startLine: number, endLine?: number) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: 'llm' | 'accounts' | 'voice' | 'appearance' | 'keybindings' | 'privacy') => void;
   onCollapsePanel: () => void;
   service?: AiPartnerService;
 }
@@ -216,9 +223,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   openTabs,
   activeFile,
   highlightRange,
+  mcpTools = [],
   initialPartnerMode = 'teach',
   audioPreferences,
-  onUpdateAudioPreferences,
+  onUpdateAudioPreferences: _onUpdateAudioPreferences,
   voicePackReady = false,
   voiceGreetingSeq = 0,
   ttsEngine: customTtsEngine,
@@ -241,9 +249,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   const [promptInput, setPromptInput] = useState('');
   const [attachedContexts, setAttachedContexts] = useState<AttachedContext[]>([]);
   const [showContextMenu, setShowContextMenu] = useState(false);
+  const [fileSearchFilter, setFileSearchFilter] = useState('');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [symbolSuggestions, setSymbolSuggestions] = useState<IndexedSymbolRecord[]>([]);
+  const externalFileInputRef = useRef<HTMLInputElement>(null);
 
   const [isSending, setIsSending] = useState(false);
   const [liveReply, setLiveReply] = useState<string | null>(null);
@@ -274,6 +283,14 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
 
   const [voiceMode, setVoiceMode] = useState<'guidance' | 'push-to-talk' | 'text-only'>(() => {
     if (audioPreferences?.voiceGuidanceEnabled === false) return 'text-only';
+    try {
+      const savedMode = localStorage.getItem('bankai.voiceMode');
+      if (savedMode === 'push-to-talk' || savedMode === 'guidance' || savedMode === 'text-only') {
+        return savedMode;
+      }
+    } catch {
+      // Ignore storage failures
+    }
     if (audioPreferences?.voiceGuidanceEnabled === true) return 'guidance';
     return llmConfig?.voiceSupported ? 'guidance' : 'text-only';
   });
@@ -290,8 +307,6 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
   const [lastHeardTranscript, setLastHeardTranscript] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [audioError, setAudioError] = useState<string | null>(null);
-  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
-  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
 
   const feedEndRef = useRef<HTMLDivElement>(null);
   const micStreamHandleRef = useRef<MicStreamHandle | null>(null);
@@ -668,6 +683,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           task: j.task,
           findings: j.findings,
         })),
+        mcpTools,
       });
 
       const knownFiles = flattenFilePaths(fileTree);
@@ -684,6 +700,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       const toolContext: ToolRuntimeContext = {
         projectId: project.id,
         projectRoot: project.localPath,
+        profile,
         knownFiles,
         openTabs,
         readWorkspaceFile: service.readWorkspaceFile,
@@ -692,6 +709,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
         getSymbolReferences: service.getSymbolReferences,
         gitWorkspaceStatus: service.gitWorkspaceStatus,
         gitFileDiff: service.getGitDiff,
+        callMcpTool: service.callMcpTool,
         onDispatchSubagent: (role, task, targetPath) => {
           const created = jobInboxRef.current.enqueue({
             role,
@@ -823,9 +841,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       setAudioError(null);
       const listenSessionEpoch = ++listenEpochRef.current;
 
-      const { inputs, outputs } = await enumerateAudioDevices();
-      if (inputs.length > 0) setAudioDevices(inputs);
-      if (outputs.length > 0) setAudioOutputs(outputs);
+      const { inputs } = await enumerateAudioDevices();
       if (unmountedRef.current || listenSessionEpoch !== listenEpochRef.current) return;
 
       const preferredInput = localInputDeviceRef.current;
@@ -1017,23 +1033,64 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
     };
   }, [stopCaptureHardware]);
 
-  const handleOpenAudioDevices = async () => {
-    const opening = !showAudioMenu;
-    setShowAudioMenu(opening);
-    if (opening) {
-      const { inputs, outputs } = await enumerateAudioDevices();
-      setAudioDevices(inputs);
-      setAudioOutputs(outputs);
-    }
-  };
-
   const handleOpenContextMenu = async () => {
     const next = !showContextMenu;
     setShowContextMenu(next);
     if (next) {
+      setFileSearchFilter('');
       const syms = await service.queryIndexedSymbols(project.id, '').catch(() => []);
       setSymbolSuggestions(syms.slice(0, 6));
     }
+  };
+
+  const attachWorkspaceFileByPath = async (relativePath: string) => {
+    const label = relativePath.split('/').pop() || relativePath;
+    if (!attachedContexts.some((c) => c.label === label)) {
+      const openTab = openTabs.find((t) => t.relativePath === relativePath);
+      const rawContent = openTab
+        ? openTab.content
+        : service.readWorkspaceFile
+        ? await service.readWorkspaceFile(project.localPath, relativePath).catch(() => '')
+        : '';
+      setAttachedContexts((prev) => [
+        ...prev,
+        {
+          contextKind: 'file',
+          relativePath,
+          startLine: 1,
+          endLine: rawContent ? rawContent.split('\n').length : 1,
+          label,
+          snippet: rawContent ? rawContent.slice(0, 6000) : undefined,
+        },
+      ]);
+    }
+    setShowContextMenu(false);
+  };
+
+  const handleBrowseExternalFile = async () => {
+    if (isTauriRuntime()) {
+      try {
+        const picked = await pickReferenceFile('Select Reference File', project.localPath);
+        if (!picked) return;
+        const label = `ref:${picked.name}`;
+        setAttachedContexts((prev) => [
+          ...prev.filter((c) => c.label !== label),
+          {
+            contextKind: 'file',
+            relativePath: picked.path,
+            startLine: 1,
+            endLine: picked.content.split('\n').length,
+            label,
+            snippet: picked.content.slice(0, 8000),
+          },
+        ]);
+        setShowContextMenu(false);
+      } catch (err: any) {
+        setChatError(typeof err === 'string' ? err : err?.message || 'Failed reading external file.');
+      }
+      return;
+    }
+    externalFileInputRef.current?.click();
   };
 
   const attachCurrentFile = () => {
@@ -1127,13 +1184,25 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
 
   return (
     <div className="flex flex-col h-full bg-app-surface text-text-primary select-none">
-      {/* Header Row */}
-      <div className="px-4 py-3 border-b border-app-border flex items-center justify-between shrink-0 relative">
-        <span className="text-[11px] font-bold tracking-wider uppercase text-text-muted">
-          AI PARTNER
-        </span>
+      {/* Unified Agent Header Row */}
+      <div className="px-4 py-2.5 border-b border-app-border flex items-center justify-between gap-2 shrink-0 relative">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[11px] font-bold tracking-wider uppercase text-text-muted shrink-0">
+            AGENT
+          </span>
+          <select
+            aria-label="Agent mode"
+            value={partnerMode}
+            onChange={(e) => setPartnerMode(e.target.value as PartnerMode)}
+            className="px-2 py-1 rounded-lg bg-app-editor border border-app-border text-xs font-medium text-text-primary focus:outline-none focus:border-[#598cf2] cursor-pointer capitalize"
+          >
+            <option value="teach">Teach</option>
+            <option value="critical">Critical</option>
+            <option value="peer">Peer</option>
+          </select>
+        </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void handleNewChat()}
@@ -1144,7 +1213,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           <button
             type="button"
             onClick={() => setShowMoreMenu((prev) => !prev)}
-            aria-label="Partner options"
+            aria-label="Agent options"
             className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-app-elevated cursor-pointer"
           >
             <MoreHorizontal className="w-4 h-4" />
@@ -1153,31 +1222,8 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
 
         {showMoreMenu && (
           <div className="absolute right-3 top-11 w-60 rounded-xl bg-app-surface border border-app-border shadow-2xl p-2 z-40 space-y-2 text-xs">
-            <div>
-              <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
-                Partner Persona
-              </p>
-              {(['teach', 'critical', 'peer'] as PartnerMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setPartnerMode(m);
-                    setShowMoreMenu(false);
-                  }}
-                  className={`w-full px-2.5 py-1.5 rounded-lg text-left capitalize cursor-pointer ${
-                    partnerMode === m
-                      ? 'bg-[#2a406c] text-white font-semibold'
-                      : 'text-text-secondary hover:bg-app-elevated'
-                  }`}
-                >
-                  {m} mode
-                </button>
-              ))}
-            </div>
-
             {sessions.length > 0 && (
-              <div className="border-t border-app-border pt-2">
+              <div>
                 <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
                   Recent Sessions
                 </p>
@@ -1196,7 +1242,17 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               </div>
             )}
 
-            <div className="border-t border-app-border pt-1">
+            <div className={`${sessions.length > 0 ? 'border-t border-app-border pt-1' : ''} space-y-0.5`}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onOpenSettings('voice');
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-text-secondary hover:text-text-primary hover:bg-app-elevated cursor-pointer"
+              >
+                Audio &amp; Voice Settings
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1205,7 +1261,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg text-left text-text-muted hover:text-text-primary hover:bg-app-elevated cursor-pointer"
               >
-                Hide AI Partner panel
+                Hide Agent panel
               </button>
             </div>
           </div>
@@ -1213,15 +1269,10 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
       </div>
 
       {/* Thread Header & Linked Citation */}
-      <div className="px-4 py-3 border-b border-app-border/70 shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-text-primary truncate">
-            {activeSession?.title || 'Codebase Walkthrough'}
-          </h3>
-          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-app-elevated text-[#598cf2] shrink-0">
-            {partnerMode}
-          </span>
-        </div>
+      <div className="px-4 py-2.5 border-b border-app-border/70 shrink-0">
+        <h3 className="text-sm font-bold text-text-primary truncate">
+          {activeSession?.title || 'Codebase Walkthrough'}
+        </h3>
         {linkedLabel && (
           <button
             type="button"
@@ -1231,7 +1282,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               const end = activeSession?.linkedEndLine || highlightRange?.endLine || start;
               if (file) onOpenAndHighlight(file, start, end);
             }}
-            className="mt-1 text-xs text-text-muted hover:text-[#598cf2] transition-colors text-left cursor-pointer"
+            className="mt-0.5 text-xs text-text-muted hover:text-[#598cf2] transition-colors text-left cursor-pointer"
           >
             {linkedLabel}
           </button>
@@ -1352,7 +1403,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
               {!llmConfig && (
                 <button
                   type="button"
-                  onClick={onOpenSettings}
+                  onClick={() => onOpenSettings('llm')}
                   className="text-[#8ab4ff] underline cursor-pointer"
                 >
                   Open Settings
@@ -1374,14 +1425,60 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
         <div ref={feedEndRef} />
       </div>
 
-      {/* Composer + Voice Controls Footer (Matching Screenshot 2) */}
+      {/* Composer Footer */}
       <div className="p-3.5 border-t border-app-border space-y-2.5 shrink-0 relative">
-        {/* + Context Picker Popover */}
+        <input
+          ref={externalFileInputRef}
+          type="file"
+          aria-label="Upload external reference file"
+          className="hidden"
+          onChange={async (e) => {
+            const pickedFile = e.target.files?.[0];
+            e.target.value = '';
+            if (!pickedFile) return;
+            try {
+              const rawText =
+                typeof pickedFile.text === 'function'
+                  ? await pickedFile.text()
+                  : await new Promise<string>((resolve, reject) => {
+                      const reader = new FileReader();
+                      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+                      reader.onerror = () => reject(reader.error || new Error('Failed reading file.'));
+                      reader.readAsText(pickedFile);
+                    });
+              const label = `ref:${pickedFile.name}`;
+              setAttachedContexts((prev) => [
+                ...prev.filter((c) => c.label !== label),
+                {
+                  contextKind: 'file',
+                  relativePath: pickedFile.name,
+                  startLine: 1,
+                  endLine: rawText.split('\n').length,
+                  label,
+                  snippet: rawText.slice(0, 8000),
+                },
+              ]);
+              setShowContextMenu(false);
+            } catch (err: any) {
+              setChatError(typeof err === 'string' ? err : err?.message || 'Failed reading external file.');
+            }
+          }}
+        />
+
+        {/* Add File / Reference Picker Popover */}
         {showContextMenu && (
-          <div className="absolute left-3.5 right-3.5 bottom-44 rounded-xl bg-app-surface border border-app-border shadow-2xl p-2 z-40 space-y-1 text-xs">
+          <div className="absolute left-3.5 right-3.5 bottom-28 rounded-xl bg-app-surface border border-app-border shadow-2xl p-2 z-40 space-y-1 text-xs max-h-72 overflow-y-auto">
             <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">
-              Attach Code Context
+              Add File or Code Reference
             </p>
+            <button
+              type="button"
+              onClick={() => void handleBrowseExternalFile()}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-app-elevated flex items-center gap-2 text-left text-text-primary font-medium cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-[#598cf2]" />
+              <span>Browse external file...</span>
+            </button>
             {activeFile && (
               <button
                 type="button"
@@ -1414,6 +1511,35 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                 <span>Uncommitted diff: {activeFile.fileName}</span>
               </button>
             )}
+
+            {flattenFilePaths(fileTree).length > 0 && (
+              <div className="border-t border-app-border pt-1.5 mt-1 space-y-1">
+                <input
+                  type="text"
+                  value={fileSearchFilter}
+                  onChange={(e) => setFileSearchFilter(e.target.value)}
+                  placeholder="Filter workspace files..."
+                  className="w-full px-2 py-1 rounded bg-app-editor border border-app-border text-[11px] text-text-primary focus:outline-none focus:border-[#598cf2]"
+                />
+                {flattenFilePaths(fileTree)
+                  .filter((p) =>
+                    !fileSearchFilter.trim() ||
+                    p.toLowerCase().includes(fileSearchFilter.trim().toLowerCase())
+                  )
+                  .slice(0, 5)
+                  .map((rel) => (
+                    <button
+                      key={rel}
+                      type="button"
+                      onClick={() => void attachWorkspaceFileByPath(rel)}
+                      className="w-full px-2.5 py-1 rounded hover:bg-app-elevated text-left font-mono text-[11px] text-text-secondary truncate cursor-pointer"
+                    >
+                      {rel}
+                    </button>
+                  ))}
+              </div>
+            )}
+
             {symbolSuggestions.length > 0 && (
               <div className="border-t border-app-border pt-1 mt-1">
                 <p className="px-2 py-0.5 text-[10px] text-text-muted">Indexed symbols</p>
@@ -1557,41 +1683,49 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
             <button
               type="button"
               onClick={() => void handleOpenContextMenu()}
+              aria-label="Add file"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-app-surface hover:bg-app-elevated border border-app-border text-xs font-medium text-text-secondary cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Context</span>
+              <span>Add file</span>
             </button>
 
             <div className="flex items-center gap-1.5">
-              {isSending && (
+              <button
+                type="button"
+                onClick={() => void handleToggleMic()}
+                aria-label={isListening ? 'Stop microphone' : 'Start microphone'}
+                title={isListening ? 'Stop listening' : 'Speak with microphone'}
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                  isListening
+                    ? 'bg-rose-950/60 border-rose-500 text-rose-400 animate-pulse'
+                    : 'bg-app-surface border-app-border text-text-secondary hover:text-text-primary hover:border-[#598cf2]'
+                }`}
+              >
+                {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              </button>
+
+              {isSending ? (
                 <button
                   type="button"
                   onClick={handleStopGeneration}
                   aria-label="Stop generation"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/60 text-rose-200 text-xs font-medium cursor-pointer"
+                  title="Stop generation"
+                  className="p-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/60 text-rose-200 cursor-pointer"
                 >
-                  <Square className="w-3 h-3 fill-current" />
-                  <span>Stop</span>
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!promptInput.trim()}
+                  aria-label="Send message"
+                  title="Send message"
+                  className="p-1.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white cursor-pointer disabled:opacity-45"
+                >
+                  <SendHorizontal className="w-3.5 h-3.5" />
                 </button>
               )}
-              <button
-                type="submit"
-                disabled={isSending || !promptInput.trim()}
-                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[#4b7beb] hover:bg-[#3d6bd6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {isSending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Thinking</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Send</span>
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </>
-                )}
-              </button>
             </div>
           </div>
         </form>
@@ -1628,7 +1762,7 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
                   {interimTranscript
                     ? `“${interimTranscript}”`
                     : isSpeaking
-                    ? 'Partner speaking...'
+                    ? 'Speaking...'
                     : sttDetail
                     ? `${sttDetail} (${Math.round(micLevel * 100)}%)`
                     : voiceMode === 'guidance'
@@ -1658,173 +1792,30 @@ export const AiPartnerPanel: React.FC<AiPartnerPanelProps> = ({
           </div>
         )}
 
-        {/* Voice Partner Selector + Mic + Audio Settings Row */}
-        <div className="flex items-center gap-2 relative">
-          <div className="relative flex-1">
-            <select
-              aria-label="Voice Partner mode"
-              value={voiceMode}
-              onChange={(e) => {
-                const nextMode = e.target.value as 'guidance' | 'push-to-talk' | 'text-only';
-                setVoiceMode(nextMode);
-                if (nextMode === 'text-only') {
-                  stopCaptureHardware(false);
-                  handleStopSpeaking();
-                  onUpdateAudioPreferences?.({ voiceGuidanceEnabled: false });
-                } else {
-                  onUpdateAudioPreferences?.({ voiceGuidanceEnabled: true });
-                }
-              }}
-              className="w-full pl-3 pr-8 py-2 rounded-xl bg-app-editor border border-app-border text-xs font-medium text-text-primary appearance-none focus:outline-none focus:border-[#598cf2] cursor-pointer"
-            >
-              <option value="guidance">Voice Partner · Guidance</option>
-              <option value="push-to-talk">Voice Partner · Push-to-talk</option>
-              <option value="text-only">Voice Partner · Text only</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-text-muted absolute right-2.5 top-2.5 pointer-events-none" />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void handleToggleMic()}
-            aria-label={isListening ? 'Stop microphone' : 'Start microphone'}
-            title={isListening ? 'Stop listening' : 'Speak with microphone'}
-            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
-              isListening
-                ? 'bg-rose-950/60 border-rose-500 text-rose-400 animate-pulse'
-                : 'bg-app-editor border-app-border text-text-secondary hover:text-text-primary hover:border-[#598cf2]'
-            }`}
-          >
-            {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleOpenAudioDevices()}
-            aria-label="Audio settings"
-            title="Audio devices & voice settings"
-            className="p-2 rounded-xl bg-app-editor border border-app-border text-text-muted hover:text-text-primary cursor-pointer"
-          >
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
-
-          {showAudioMenu && (
-            <div className="absolute right-0 bottom-11 w-72 rounded-xl bg-app-surface border border-app-border shadow-2xl p-3 z-40 text-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 font-semibold text-text-primary">
-                  <Volume2 className="w-3.5 h-3.5 text-[#598cf2]" />
-                  <span>Audio Devices</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAudioMenu(false)}
-                  aria-label="Close audio devices menu"
-                  className="text-text-muted hover:text-text-primary cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="space-y-1">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                  Input Microphone
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocalInputDevice('System microphone');
-                    onUpdateAudioPreferences?.({ audioInputDevice: 'System microphone' });
-                  }}
-                  className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
-                    localInputDevice === 'System microphone'
-                      ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
-                      : 'text-text-secondary hover:bg-app-elevated'
-                  }`}
-                >
-                  System microphone (default)
-                </button>
-                {audioDevices.map((d, i) => {
-                  const label = d.label || `Microphone ${i + 1}`;
-                  const active = localInputDevice === label || localInputDevice === d.deviceId;
-                  return (
-                    <button
-                      key={d.deviceId || `in-${i}`}
-                      type="button"
-                      onClick={() => {
-                        setLocalInputDevice(label);
-                        onUpdateAudioPreferences?.({ audioInputDevice: label });
-                      }}
-                      className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
-                        active
-                          ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
-                          : 'text-text-secondary hover:bg-app-elevated'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-1 pt-1 border-t border-app-border">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                  Output Speaker
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocalOutputDevice('System speakers');
-                    onUpdateAudioPreferences?.({ audioOutputDevice: 'System speakers' });
-                  }}
-                  className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
-                    localOutputDevice === 'System speakers'
-                      ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
-                      : 'text-text-secondary hover:bg-app-elevated'
-                  }`}
-                >
-                  System speakers (default)
-                </button>
-                {audioOutputs.map((d, i) => {
-                  const label = d.label || `Speaker ${i + 1}`;
-                  const active = localOutputDevice === label || localOutputDevice === d.deviceId;
-                  return (
-                    <button
-                      key={d.deviceId || `out-${i}`}
-                      type="button"
-                      onClick={() => {
-                        setLocalOutputDevice(label);
-                        onUpdateAudioPreferences?.({ audioOutputDevice: label });
-                      }}
-                      className={`w-full text-left px-2 py-1 rounded truncate font-mono text-[11px] cursor-pointer ${
-                        active
-                          ? 'bg-[#4b7beb]/20 text-text-primary border border-[#598cf2]/50'
-                          : 'text-text-secondary hover:bg-app-elevated'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Bottom Active Model & Voice Status Caption */}
-        <div className="text-[11px] text-text-muted flex items-center justify-between pt-0.5">
+        {/* Bottom Active Model & Settings Shortcut */}
+        <div className="text-[11px] text-text-muted flex items-center justify-between gap-2 pt-0.5">
           {llmConfig ? (
-            <span className="truncate">
-              {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
-              {voiceMode === 'text-only'
-                ? 'Text mode'
-                : voicePackReady || resolvedTtsEngine.id === 'piper-local'
-                ? 'Neural Voice (Piper + Whisper)'
-                : 'Voice guidance'}
-            </span>
+            <>
+              <span className="truncate">
+                {llmConfig.explanationModel || llmConfig.selectedModel} ·{' '}
+                {voiceMode === 'text-only'
+                  ? 'Text mode'
+                  : voicePackReady || resolvedTtsEngine.id === 'piper-local'
+                  ? 'Neural Voice (Piper + Whisper)'
+                  : 'Voice active'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenSettings('voice')}
+                className="text-[#598cf2] hover:underline shrink-0 cursor-pointer"
+              >
+                Voice settings
+              </button>
+            </>
           ) : (
             <button
               type="button"
-              onClick={onOpenSettings}
+              onClick={() => onOpenSettings('llm')}
               className="text-[#598cf2] hover:underline cursor-pointer"
             >
               No LLM configured · Configure in Settings
