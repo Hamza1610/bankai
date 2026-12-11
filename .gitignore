@@ -23,6 +23,7 @@ dist-ssr
 # Tauri & Rust build artifacts
 target/
 src-tauri/target/
+releases/
 
 # Editor directories and files
 .vscode/*
