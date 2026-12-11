@@ -48,7 +48,7 @@ flowchart LR
   S2 --> S3["Step 3: AI Provider<br/>(Step3AiProvider.tsx)"]
   S3 --> S4["Step 4: Ready<br/>(Step4WorkspaceReady.tsx)"]
   S4 --> LAUNCH["Project Launcher<br/>(ProjectLauncher.tsx)"]
-  LAUNCH -->|Clone URL| CLONE["CloneRepositoryModal.tsx"]
+  LAUNCH -->|Clone Repository| CLONE["CloneRepositoryModal.tsx"]
   LAUNCH -->|Local Directory| PICK["FolderPickerModal.tsx"]
   CLONE --> WS["Main IDE Workspace<br/>(Workspace.tsx)"]
   PICK --> WS
@@ -57,4 +57,4 @@ flowchart LR
 - **Step 1 (`Step1Welcome.tsx`)**: Introduces Bankai's human-first philosophy and switches between Dark and Light theme tokens live.
 - **Step 2 (`Step2GitAccount.tsx`)**: Connects GitHub, GitLab, or self-hosted Forgejo/Gitea instances using Personal Access Tokens (`AccessTokenModal.tsx`) or PKCE OAuth (`oauth.ts`), plus scope transparency (`ReviewAccessModal.tsx`).
 - **Step 3 (`Step3AiProvider.tsx`)**: Configures and live-verifies Anthropic, OpenAI, Google Gemini, local Ollama, or any Custom OpenAI-compatible endpoint (`models` list + role assignment + voice support flag).
-- **Step 4 (`Step4WorkspaceReady.tsx`)**: Confirms readiness and hands off to `ProjectLauncher.tsx`, which displays saved SQLite projects, clone/open modals, and a timestamped activity feed (`relativeTime.ts`).
+- **Step 4 (`Step4WorkspaceReady.tsx`)**: Confirms readiness and hands off to `ProjectLauncher.tsx`, which displays recent repositories, 1-click connected-account or URL clone/open modals, and a project-grouped timestamped activity feed (`relativeTime.ts`).
